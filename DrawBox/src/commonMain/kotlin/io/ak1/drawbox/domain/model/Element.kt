@@ -37,6 +37,38 @@ data class ShapeGradient(
 val Element.Shape.hasFill: Boolean
     get() = fillColor != null || fillGradient != null
 
+/** Vertical placement of a [Element.Text] block inside its [TextFrame]. */
+enum class TextVerticalAlignment { TOP, MIDDLE, BOTTOM }
+
+/**
+ * A fixed-height text frame that positions the laid-out block vertically.
+ *
+ * Used by Visio import, where the shape's text block (`TxtWidth`/`TxtHeight`
+ * and `VerticalAlign`) defines the frame and the text may wrap to a height
+ * that is only known after layout. [top] and [height] are in the element's
+ * unrotated world frame, like [Element.Text.topLeft].
+ */
+data class TextFrame(
+    val top: Float,
+    val height: Float,
+    val verticalAlignment: TextVerticalAlignment = TextVerticalAlignment.MIDDLE,
+)
+
+/**
+ * Top-left of a text block after applying its [Element.Text.textFrame] to a
+ * block [layoutHeight] pixels tall. Without a frame this is the stored
+ * [Element.Text.topLeft].
+ */
+fun Element.Text.framedTopLeft(layoutHeight: Float = measuredHeight): Offset {
+    val frame = textFrame ?: return topLeft
+    val y = when (frame.verticalAlignment) {
+        TextVerticalAlignment.TOP -> frame.top
+        TextVerticalAlignment.MIDDLE -> frame.top + (frame.height - layoutHeight) * 0.5f
+        TextVerticalAlignment.BOTTOM -> frame.top + frame.height - layoutHeight
+    }
+    return Offset(topLeft.x, y)
+}
+
 /**
  * Base sealed class for all drawable elements on the canvas.
  *
@@ -350,6 +382,14 @@ sealed class Element {
          * unaffected.
          */
         val lineHeightMultiplier: Float? = null,
+        /**
+         * Optional fixed text frame. When set, the renderer positions the
+         * measured block vertically inside the frame ([framedTopLeft]) and
+         * the sync intent updates [topLeft] to match, so bounds, hit testing
+         * and the inline editor see the same placement. Additive optional
+         * JSON field; null keeps the plain [topLeft] behaviour.
+         */
+        val textFrame: TextFrame? = null,
     ) : Element()
 
     data class Shape(

@@ -235,6 +235,12 @@ data class ElementDto(
      * `SpLine = -1.2` becomes `1.2`). Absent/null keeps the platform default.
      */
     val lineHeightMultiplier: Float? = null,
+    /** Optional fixed text frame top, in world pixels. */
+    val textFrameTop: Float? = null,
+    /** Optional fixed text frame height, in world pixels. */
+    val textFrameHeight: Float? = null,
+    /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
+    val textVerticalAlignment: String? = null,
     /**
      * Nested children of a `"Group"` element, in the group's local coordinate
      * frame. Null/absent on leaf elements and in legacy files.
@@ -320,6 +326,9 @@ fun Element.toDto(): ElementDto = when (this) {
             )
         }.takeIf { it.isNotEmpty() },
         lineHeightMultiplier = lineHeightMultiplier,
+        textFrameTop = textFrame?.top,
+        textFrameHeight = textFrame?.height,
+        textVerticalAlignment = textFrame?.verticalAlignment?.name,
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
     )
@@ -452,6 +461,22 @@ fun ElementDto.toElement(): Element = when (type) {
                 base = baseStyle,
             ),
             lineHeightMultiplier = lineHeightMultiplier,
+            textFrame = if (textFrameTop != null && textFrameHeight != null &&
+                textFrameTop.isFinite() && textFrameHeight.isFinite() &&
+                textFrameHeight > 0f
+            ) {
+                TextFrame(
+                    top = textFrameTop,
+                    height = textFrameHeight,
+                    verticalAlignment = when (textVerticalAlignment) {
+                        "TOP" -> TextVerticalAlignment.TOP
+                        "BOTTOM" -> TextVerticalAlignment.BOTTOM
+                        else -> TextVerticalAlignment.MIDDLE
+                    },
+                )
+            } else {
+                null
+            },
         )
     }
     "Shape" -> Element.Shape(
@@ -563,6 +588,12 @@ data class SerializableElement(
     val runs: List<TextRunDto>? = null,
     /** Optional line-height multiplier; absent/null = platform default. */
     val lineHeightMultiplier: Float? = null,
+    /** Optional fixed text frame top in world pixels. */
+    val textFrameTop: Float? = null,
+    /** Optional fixed text frame height in world pixels. */
+    val textFrameHeight: Float? = null,
+    /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
+    val textVerticalAlignment: String? = null,
     val children: List<SerializableElement>? = null,
     /** Auto-assigned display name; absent in legacy files. */
     val name: String? = null,
@@ -635,6 +666,9 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     italic = italic,
     runs = runs,
     lineHeightMultiplier = lineHeightMultiplier,
+    textFrameTop = textFrameTop,
+    textFrameHeight = textFrameHeight,
+    textVerticalAlignment = textVerticalAlignment,
     children = children?.map { it.toSerializableElement() },
     name = name,
     layerId = layerId,
@@ -675,6 +709,9 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     italic = italic,
     runs = runs,
     lineHeightMultiplier = lineHeightMultiplier,
+    textFrameTop = textFrameTop,
+    textFrameHeight = textFrameHeight,
+    textVerticalAlignment = textVerticalAlignment,
     children = children?.map { it.toElementDto() },
     name = name,
     layerId = layerId,
@@ -793,9 +830,10 @@ private fun SerializablePage.toPagePayLoad(): PagePayLoad {
  */
 object PagesDrawingSerializer {
     /**
-     * Current document format version written as `version`. v4 adds the
-     * optional text `italic` flag and `runs` list; older documents load
-     * unchanged (uniform text) and older readers ignore the new fields (and
+     * Current document format version written as `version`. v4 adds optional
+     * text fields (`italic`, `runs`, `lineHeightMultiplier` and the
+     * `textFrame*` vertical-alignment fields); older documents load unchanged
+     * (uniform, unframed text) and older readers ignore the new fields (and
      * drop them if they re-save).
      */
     const val FORMAT_VERSION: Int = 4

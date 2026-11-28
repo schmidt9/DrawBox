@@ -23,6 +23,7 @@ import io.ak1.drawbox.domain.model.elementParentFrameVector
 import io.ak1.drawbox.domain.model.elementWorldAabb
 import io.ak1.drawbox.domain.model.findElementById
 import io.ak1.drawbox.domain.model.flattenElements
+import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.hitTest
 import io.ak1.drawbox.domain.model.mapElementById
 import io.ak1.drawbox.domain.model.normalizeTextRuns
@@ -236,7 +237,17 @@ class UseCase {
         id: String,
         height: Float,
     ): List<Element> = elements.mapElementById(id) { el ->
-        if (el is Element.Text) el.copy(measuredHeight = height) else el
+        if (el is Element.Text) {
+            // Framed text (Visio import) also moves vertically once the real
+            // laid-out height is known; bounds, hit testing and the inline
+            // editor read topLeft, so the model must agree with the renderer.
+            el.copy(
+                measuredHeight = height,
+                topLeft = el.framedTopLeft(height),
+            )
+        } else {
+            el
+        }
     }
 
     /**

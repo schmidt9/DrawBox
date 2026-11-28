@@ -16,6 +16,7 @@ import io.ak1.drawbox.domain.model.contentBounds
 import io.ak1.drawbox.domain.model.excludedTopLevelIds
 import io.ak1.drawbox.domain.model.findElementById
 import io.ak1.drawbox.domain.model.flattenElements
+import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.hittableElements
 import io.ak1.drawbox.domain.model.isLayerNameTaken
 import io.ak1.drawbox.domain.model.normalizeLayerName
@@ -160,8 +161,13 @@ class Reducer(
             // wakeups, sync-layer chatter). The 0.5px threshold matches the
             // renderer's drift gate.
             val target = state.elements.findElementById(intent.id) as? Element.Text
+            val positionDrifts = target != null &&
+                kotlin.math.abs(
+                    target.framedTopLeft(intent.height).y - target.topLeft.y,
+                ) >= 0.5f
             if (target == null ||
-                kotlin.math.abs(target.measuredHeight - intent.height) < 0.5f
+                (!positionDrifts &&
+                    kotlin.math.abs(target.measuredHeight - intent.height) < 0.5f)
             ) state
             else state.copy(
                 elements = useCase.syncTextMeasuredHeight(

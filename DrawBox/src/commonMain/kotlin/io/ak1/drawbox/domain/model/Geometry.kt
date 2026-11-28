@@ -499,7 +499,12 @@ fun Element.translate(delta: Offset): Element = when (this) {
         fillGradient = fillGradient?.translated(delta),
     ).touched()
     is Element.Image -> copy(points = points.map { it + delta }).touched()
-    is Element.Text -> copy(topLeft = topLeft + delta).touched()
+    is Element.Text -> copy(
+        topLeft = topLeft + delta,
+        // A framed block (Visio import) carries its frame along when the user
+        // moves it; otherwise the next height sync would snap it back.
+        textFrame = textFrame?.copy(top = textFrame.top + delta.y),
+    ).touched()
     is Element.Group -> copy(children = children.map { it.translate(delta) }).touched()
 }
 
@@ -584,6 +589,9 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
             } else {
                 (measuredHeight * textScale).coerceAtLeast(1f)
             },
+            // A user resize switches the text to manual placement; keeping the
+            // imported frame would fight the new box on the next height sync.
+            textFrame = null,
         ).touched()
         is Element.Shape -> {
             val old = bounds()

@@ -12,6 +12,7 @@ import io.ak1.drawbox.domain.model.TextBlockStyle
 import io.ak1.drawbox.domain.model.TextRun
 import io.ak1.drawbox.domain.model.blockStyle
 import io.ak1.drawbox.domain.model.bounds
+import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.normalizeTextRuns
 import io.ak1.drawbox.domain.model.resolveStyleAt
 import io.ak1.drawbox.domain.model.textParagraphSpans
@@ -459,7 +460,10 @@ object SvgExporter {
 
     private fun textToSvgUniform(text: Element.Text): String {
         val x = text.topLeft.x
-        val y = text.topLeft.y
+        // Framed text stores its box separately; the stored topLeft is already
+        // synced in the editor, but applying the frame keeps exports correct
+        // for elements that were never measured in a canvas.
+        val y = text.framedTopLeft().y
         val w = text.wrapWidth
         val h = text.measuredHeight
         val anchor = text.alignment.toSvgAnchor()
@@ -498,7 +502,7 @@ object SvgExporter {
         val base = text.blockStyle()
         val runs: List<TextRun> = normalizeTextRuns(text.text, text.runs, base)
         val x = text.topLeft.x
-        val y = text.topLeft.y
+        val y = text.framedTopLeft().y
         val w = text.wrapWidth
         val h = text.measuredHeight
         val color = colorToHex(text.color)

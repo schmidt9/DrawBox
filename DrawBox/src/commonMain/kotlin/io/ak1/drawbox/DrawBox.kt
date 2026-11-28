@@ -114,6 +114,7 @@ import io.ak1.drawbox.domain.model.distance
 import io.ak1.drawbox.domain.model.effectiveMode
 import io.ak1.drawbox.domain.model.findElementById
 import io.ak1.drawbox.domain.model.flattenElements
+import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.hasRotatedAncestor
 import io.ak1.drawbox.domain.model.hiddenLayerTopLevelIds
 import io.ak1.drawbox.domain.model.hittableElements
@@ -283,7 +284,10 @@ fun DrawBox(
                 lineHeightMultiplier = el.lineHeightMultiplier,
             )
             val measured = layout.size.height.toFloat()
-            if (kotlin.math.abs(measured - el.measuredHeight) > 0.5f) {
+            val targetTopLeft = el.framedTopLeft(measured)
+            if (kotlin.math.abs(measured - el.measuredHeight) > 0.5f ||
+                kotlin.math.abs(targetTopLeft.y - el.topLeft.y) > 0.5f
+            ) {
                 onIntent(Intent.SyncTextMeasuredHeight(el.id, measured))
             }
         }
@@ -2154,7 +2158,7 @@ private fun DrawScope.drawTextElement(
     drawText(
         textLayoutResult = layout,
         color = element.color,
-        topLeft = element.topLeft,
+        topLeft = element.framedTopLeft(layout.size.height.toFloat()),
         alpha = element.opacity,
     )
 }
