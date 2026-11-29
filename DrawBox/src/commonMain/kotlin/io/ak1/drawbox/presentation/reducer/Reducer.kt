@@ -450,6 +450,24 @@ class Reducer(
                 )
             }
         }
+        is Intent.PasteElements -> {
+            val result = useCase.pasteElements(
+                state.elements,
+                intent.elements,
+                intent.offset,
+            )
+            if (result == null) {
+                state
+            } else {
+                // Pasted roots live at the top level, so leave any entered
+                // group scope (selection ids must be direct children of it).
+                state.snapshot().copy(
+                    elements = result.elements,
+                    selectedIds = result.selectedIds,
+                    groupPath = emptyList(),
+                )
+            }
+        }
         is Intent.ExitGroup -> {
             if (state.groupPath.isEmpty()) {
                 state.copy(selectedIds = emptySet())

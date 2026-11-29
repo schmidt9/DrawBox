@@ -52,6 +52,12 @@ data class DuplicateResult(
     val selectedIds: Set<String>,
 )
 
+/** Result of [UseCase.pasteElements]. */
+data class PasteResult(
+    val elements: List<Element>,
+    val selectedIds: Set<String>,
+)
+
 class UseCase {
     // Element operations
     fun addElement(element: Element, currentElements: List<Element>): List<Element> {
@@ -622,12 +628,84 @@ class UseCase {
         if (selected.isEmpty()) return null
 
         val now = Clock.System.now().toEpochMilliseconds()
+        val cloned = cloneSubtreesWithFreshIds(selected, now)
+
+        val offset = elements.elementParentFrameVector(
+            selected.first().id,
+            DUPLICATE_OFFSET_WORLD,
+        )
+        val maxZ = scope.maxOfOrNull { it.zIndex } ?: -1
+        val usedNames = elements.usedElementNames()
+        val clones = cloned
+            .map { it.translate(offset) }
+            .map { cloned ->
+                // Duplicates are new elements: give them fresh unique names.
+                // A duplicate inserted inside an entered group is nested, so it
+                // cannot carry layer membership; top-level duplicates keep it.
+                val topLevel = if (groupPath.isEmpty()) cloned else cloned.copyElementLayerId(null)
+                listOf(topLevel).clearDescendantLayerIds().single().withFreshNames(usedNames)
+            }
+            .mapIndexed { index, element -> element.withZIndex(maxZ + 1 + index) }
+        val rebuiltScope = propagateBindings(scope + clones)
+
+        return DuplicateResult(
+            elements = elements.replaceScopeChildren(groupPath, rebuiltScope),
+            selectedIds = clones.mapTo(hashSetOf()) { it.id },
+        )
+    }
+
+    /**
+     * Insert a host-owned clipboard [clipboard] at the top level.
+     *
+     * Each root receives a fresh id and name, internal arrow bindings are
+     * remapped, and layer membership is dropped (the clipboard may outlive the
+     * page or layer it came from). Copies are translated by [offset], placed
+     * above the current max z-index, and returned selected.
+     */
+    @OptIn(ExperimentalTime::class)
+    fun pasteElements(
+        elements: List<Element>,
+        clipboard: List<Element>,
+        offset: Offset = Offset(16f, 16f),
+    ): PasteResult? {
+        if (clipboard.isEmpty()) return null
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val cloned = cloneSubtreesWithFreshIds(clipboard, now)
+        val maxZ = elements.maxOfOrNull { it.zIndex } ?: -1
+        val usedNames = elements.usedElementNames()
+        val pasted = cloned
+            .map { it.translate(offset) }
+            .map { clonedRoot ->
+                // Pasted elements are new and may land on a page without the
+                // source layer, so they always start unattached.
+                val free = clonedRoot.copyElementLayerId(null)
+                listOf(free).clearDescendantLayerIds().single().withFreshNames(usedNames)
+            }
+            .mapIndexed { index, element -> element.withZIndex(maxZ + 1 + index) }
+        val rebuilt = propagateBindings(elements + pasted)
+
+        return PasteResult(
+            elements = rebuilt,
+            selectedIds = pasted.mapTo(hashSetOf()) { it.id },
+        )
+    }
+
+    /**
+     * Deep-copy [roots] with fresh ids and timestamps. Bindings that point
+     * inside the copied set are remapped to the new ids; external bindings keep
+     * pointing at their originals.
+     */
+    private fun cloneSubtreesWithFreshIds(
+        roots: List<Element>,
+        now: Long,
+    ): List<Element> {
         val idMap = HashMap<String, String>()
         fun assignNewIds(element: Element) {
             idMap[element.id] = Uuid.random().toString()
             if (element is Element.Group) element.children.forEach(::assignNewIds)
         }
-        selected.forEach(::assignNewIds)
+        roots.forEach(::assignNewIds)
 
         fun clone(element: Element): Element = when (element) {
             is Element.Path -> element.copy(
@@ -660,28 +738,7 @@ class UseCase {
             )
         }
 
-        val offset = elements.elementParentFrameVector(
-            selected.first().id,
-            DUPLICATE_OFFSET_WORLD,
-        )
-        val maxZ = scope.maxOfOrNull { it.zIndex } ?: -1
-        val usedNames = elements.usedElementNames()
-        val clones = selected
-            .map { clone(it).translate(offset) }
-            .map { cloned ->
-                // Duplicates are new elements: give them fresh unique names.
-                // A duplicate inserted inside an entered group is nested, so it
-                // cannot carry layer membership; top-level duplicates keep it.
-                val topLevel = if (groupPath.isEmpty()) cloned else cloned.copyElementLayerId(null)
-                listOf(topLevel).clearDescendantLayerIds().single().withFreshNames(usedNames)
-            }
-            .mapIndexed { index, element -> element.withZIndex(maxZ + 1 + index) }
-        val rebuiltScope = propagateBindings(scope + clones)
-
-        return DuplicateResult(
-            elements = elements.replaceScopeChildren(groupPath, rebuiltScope),
-            selectedIds = clones.mapTo(hashSetOf()) { it.id },
-        )
+        return roots.map(::clone)
     }
 
     /**

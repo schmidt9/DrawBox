@@ -71,6 +71,28 @@ class ElementNamingTest {
     }
 
     @Test
+    fun pasteClonesWithFreshIdentityAndOffset() {
+        val useCase = io.ak1.drawbox.domain.usecase.UseCase()
+        val elements = useCase.addElement(rect(), emptyList())
+        val source = elements.single()
+        val clipboard = listOf(source)
+
+        val result = useCase.pasteElements(
+            elements = elements,
+            clipboard = clipboard,
+            offset = Offset(20f, 10f),
+        )!!
+
+        val pasted = result.elements.first { it.id != source.id }
+        assertTrue(pasted.id in result.selectedIds)
+        assertEquals("Rectangle 2", pasted.name)
+        assertEquals(
+            listOf(Offset(20f, 10f), Offset(30f, 20f)),
+            (pasted as Element.Shape).points,
+        )
+    }
+
+    @Test
     fun normalizedNamesFillBlanksAndAvoidCollisions() {
         val named = rect().copy(name = "Rectangle 1")
         val blank = rect().copy(name = "")

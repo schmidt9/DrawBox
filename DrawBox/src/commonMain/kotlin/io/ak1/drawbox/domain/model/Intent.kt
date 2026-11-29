@@ -391,6 +391,20 @@ sealed class Intent {
     data object DuplicateSelected : Intent()
 
     /**
+     * Insert [elements] from a host-owned clipboard at the top level.
+     *
+     * Every root gets a fresh id and name, internal arrow bindings are
+     * remapped, and layer membership is cleared. The copies are translated by
+     * [offset], inserted above the current max z-index, and selected. The
+     * entered group scope is left because the clipboard stores root-level
+     * elements. Snapshots history once.
+     */
+    data class PasteElements(
+        val elements: List<Element>,
+        val offset: Offset = Offset(16f, 16f),
+    ) : Intent()
+
+    /**
      * Leave the innermost entered group one level. Selects the group being
      * exited; with no entered group, clears the selection. Not undoable.
      */
