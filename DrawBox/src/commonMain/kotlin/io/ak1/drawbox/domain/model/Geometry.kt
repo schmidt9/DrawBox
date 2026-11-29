@@ -39,9 +39,10 @@ fun Element.bounds(): Rect = when (this) {
         bottom = topLeft.y + measuredHeight,
     )
     is Element.Shape -> when (shapeType) {
-        // Circle points are diameter endpoints, so the circle extends past them.
+        // A deformed circle stores its exact oval bounds; a round one is
+        // defined by two diameter endpoints, so the circle extends past them.
         // The bbox is the square inscribing the circle.
-        ShapeType.CIRCLE -> circleBounds(points)
+        ShapeType.CIRCLE -> ellipse ?: circleBounds(points)
         ShapeType.LINE, ShapeType.ARROW -> lineArrowBounds(this)
         // Every polygon vertex is part of the rendered shape.
         ShapeType.POLYGON -> pointsBounds(points)
@@ -146,7 +147,11 @@ fun Element.Shape.connectorAnchor(target: Offset): Offset {
     val localTarget = if (rotation == 0f) target
                       else rotateAround(target, pivot, -rotation)
     val localAnchor: Offset = when (shapeType) {
-        ShapeType.CIRCLE -> circleBoundary(pivot, b.width * 0.5f, localTarget)
+        ShapeType.CIRCLE -> if (ellipse != null) {
+            ellipseBoundary(b, localTarget)
+        } else {
+            circleBoundary(pivot, b.width * 0.5f, localTarget)
+        }
         ShapeType.TRIANGLE -> triangleSideMidpoint(b, localTarget)
         else -> rectSideMidpoint(b, localTarget)
     }
@@ -223,7 +228,11 @@ fun Element.Shape.boundaryPointToward(target: Offset): Offset {
     val b = bounds()
     val center = b.center
     return when (shapeType) {
-        ShapeType.CIRCLE -> circleBoundary(center, b.width * 0.5f, target)
+        ShapeType.CIRCLE -> if (ellipse != null) {
+            ellipseBoundary(b, target)
+        } else {
+            circleBoundary(center, b.width * 0.5f, target)
+        }
         ShapeType.TRIANGLE -> triangleBoundary(b, target)
         else -> rectBoundary(b, target)
     }
@@ -235,6 +244,19 @@ private fun circleBoundary(center: Offset, radius: Float, target: Offset): Offse
     val len = sqrt(dx * dx + dy * dy)
     if (len < 0.5f) return Offset(center.x + radius, center.y)
     return Offset(center.x + dx / len * radius, center.y + dy / len * radius)
+}
+
+/** Point where the ray from the ellipse center toward [target] crosses the outline. */
+private fun ellipseBoundary(bounds: Rect, target: Offset): Offset {
+    val center = bounds.center
+    val rx = bounds.width * 0.5f
+    val ry = bounds.height * 0.5f
+    val dx = target.x - center.x
+    val dy = target.y - center.y
+    if (rx <= 0f || ry <= 0f) return center
+    val norm = sqrt((dx / rx) * (dx / rx) + (dy / ry) * (dy / ry))
+    if (norm < 1e-4f) return Offset(bounds.right, center.y)
+    return Offset(center.x + dx / norm, center.y + dy / norm)
 }
 
 private fun rectBoundary(bounds: Rect, target: Offset): Offset {
@@ -386,16 +408,34 @@ private fun hitTestShape(
             }
         }
         ShapeType.CIRCLE -> {
-            val center = Offset(
-                (start.x + end.x) * 0.5f,
-                (start.y + end.y) * 0.5f,
-            )
-            val radius = distance(start, end) * 0.5f
-            val d = distance(p, center)
-            if (shape.hasFill) {
-                d <= radius + hitRadius
+            val oval = shape.ellipse
+            if (oval != null) {
+                // Normalized radial distance: 1 is the outline. The tolerance
+                // is converted with the smaller radius, which is conservative
+                // on the flatter sides of a very elongated oval.
+                val rx = max(oval.width * 0.5f, 0.5f)
+                val ry = max(oval.height * 0.5f, 0.5f)
+                val nx = (p.x - oval.center.x) / rx
+                val ny = (p.y - oval.center.y) / ry
+                val d = sqrt(nx * nx + ny * ny)
+                val toleranceUnits = hitRadius / min(rx, ry)
+                if (shape.hasFill) {
+                    d <= 1f + toleranceUnits
+                } else {
+                    abs(d - 1f) <= toleranceUnits
+                }
             } else {
-                abs(d - radius) <= hitRadius
+                val center = Offset(
+                    (start.x + end.x) * 0.5f,
+                    (start.y + end.y) * 0.5f,
+                )
+                val radius = distance(start, end) * 0.5f
+                val d = distance(p, center)
+                if (shape.hasFill) {
+                    d <= radius + hitRadius
+                } else {
+                    abs(d - radius) <= hitRadius
+                }
             }
         }
         ShapeType.TRIANGLE -> {
@@ -497,6 +537,7 @@ fun Element.translate(delta: Offset): Element = when (this) {
     is Element.Shape -> copy(
         points = points.map { it + delta },
         fillGradient = fillGradient?.translated(delta),
+        ellipse = ellipse?.translate(delta.x, delta.y),
     ).touched()
     is Element.Image -> copy(points = points.map { it + delta }).touched()
     is Element.Text -> copy(
@@ -621,25 +662,40 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
 }
 
 private fun resizeCircle(shape: Element.Shape, newBounds: Rect): Element.Shape {
-    // Circles stay circular even when newBounds is not square — radius snaps to
-    // the smaller dimension. Diameter direction is preserved so visual orientation
-    // (which a circle encodes via its two-point representation) survives a resize.
+    val maxSide = max(newBounds.width, newBounds.height).coerceAtLeast(1f)
+    val square = abs(newBounds.width - newBounds.height) <= 0.01f * maxSide
     val newCenter = newBounds.center
-    val newRadius = min(newBounds.width, newBounds.height) * 0.5f
-    val start = shape.points[0]
-    val end = shape.points.last()
-    val dx = end.x - start.x
-    val dy = end.y - start.y
-    val len = sqrt(dx * dx + dy * dy)
-    val dirX = if (len > 0f) dx / len else 1f
-    val dirY = if (len > 0f) dy / len else 0f
-    val hx = dirX * newRadius
-    val hy = dirY * newRadius
+    if (square) {
+        // Round again. The diameter direction is preserved so the visual
+        // orientation encoded by the two points survives a resize.
+        val newRadius = newBounds.width * 0.5f
+        val start = shape.points.firstOrNull() ?: Offset.Zero
+        val end = shape.points.lastOrNull() ?: start
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val len = sqrt(dx * dx + dy * dy)
+        val dirX = if (len > 0f) dx / len else 1f
+        val dirY = if (len > 0f) dy / len else 0f
+        val hx = dirX * newRadius
+        val hy = dirY * newRadius
+        return shape.copy(
+            points = listOf(
+                Offset(newCenter.x - hx, newCenter.y - hy),
+                Offset(newCenter.x + hx, newCenter.y + hy),
+            ),
+            ellipse = null,
+        )
+    }
+    // Deformed by an edge handle: an axis-aligned oval. The stored points
+    // stay a coherent horizontal diameter for consumers that only read the
+    // two endpoints; [Element.Shape.ellipse] is the authoritative geometry.
+    val rx = newBounds.width * 0.5f
     return shape.copy(
         points = listOf(
-            Offset(newCenter.x - hx, newCenter.y - hy),
-            Offset(newCenter.x + hx, newCenter.y + hy),
+            Offset(newCenter.x - rx, newCenter.y),
+            Offset(newCenter.x + rx, newCenter.y),
         ),
+        ellipse = newBounds,
     )
 }
 
@@ -739,11 +795,12 @@ private fun applyHandleDrag(rect: Rect, handle: ResizeHandle, p: Offset): Rect =
  * `element.withBounds(returnedBounds).bounds() == returnedBounds` — i.e., no
  * second-pass snapping inside [withBounds] can shift the result.
  *
- * For circles, the result is constrained to a square anchored at the un-dragged
- * corner / edge midpoint in local space. Corner handles also lock the original
- * aspect ratio for shapes (other than circles), groups and images, anchored at
- * the opposite corner; edge handles remain free. The rotation shift is then
- * applied to keep that anchor's WORLD position fixed.
+ * For circles, edge handles resize freely and deform the shape into an oval
+ * anchored at the un-dragged edge; corner handles keep the current aspect
+ * ratio anchored at the opposite corner (1:1 while the shape is round).
+ * Corner handles also lock the original aspect ratio for other shapes, groups
+ * and images; edge handles remain free. The rotation shift is then applied to
+ * keep that anchor's WORLD position fixed.
  */
 fun resizeBoundsForElement(
     element: Element,
@@ -778,37 +835,12 @@ private fun constrainBoundsForType(
     original: Rect,
 ): Rect {
     if (element is Element.Shape && element.shapeType == ShapeType.CIRCLE) {
-        // Circle must stay a square AND keep the un-dragged anchor at its local-space
-        // position. Side is the raw dragged dimension for edge handles, max of the
-        // two for corner handles (grows to encompass the drag).
-        val anchor = anchorLocalForHandle(handle, original)
-        val side = when (handle) {
-            ResizeHandle.Top, ResizeHandle.Bottom -> raw.height
-            ResizeHandle.Left, ResizeHandle.Right -> raw.width
-            else -> max(raw.width, raw.height)
-        }.coerceAtLeast(1f)
-        return when (handle) {
-            ResizeHandle.TopLeft -> Rect(anchor.x - side, anchor.y - side, anchor.x, anchor.y)
-            ResizeHandle.TopRight -> Rect(anchor.x, anchor.y - side, anchor.x + side, anchor.y)
-            ResizeHandle.BottomLeft -> Rect(anchor.x - side, anchor.y, anchor.x, anchor.y + side)
-            ResizeHandle.BottomRight -> Rect(anchor.x, anchor.y, anchor.x + side, anchor.y + side)
-            ResizeHandle.Top -> Rect(
-                anchor.x - side * 0.5f, anchor.y - side,
-                anchor.x + side * 0.5f, anchor.y,
-            )
-            ResizeHandle.Bottom -> Rect(
-                anchor.x - side * 0.5f, anchor.y,
-                anchor.x + side * 0.5f, anchor.y + side,
-            )
-            ResizeHandle.Left -> Rect(
-                anchor.x - side, anchor.y - side * 0.5f,
-                anchor.x, anchor.y + side * 0.5f,
-            )
-            ResizeHandle.Right -> Rect(
-                anchor.x, anchor.y - side * 0.5f,
-                anchor.x + side, anchor.y + side * 0.5f,
-            )
-        }
+        // Edge handles deform a circle into an oval freely, anchored at the
+        // un-dragged edge. Corner handles keep the current aspect ratio (1:1
+        // while round), anchored at the opposite corner.
+        val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
+            handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
+        return if (corner) constrainCornerAspectRatio(handle, raw, original) else raw
     }
 
     // Corner handles keep a shape's, group's or image's aspect ratio so

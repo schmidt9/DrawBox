@@ -3,6 +3,7 @@
 package io.ak1.drawbox.domain.model
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import kotlin.io.encoding.Base64
@@ -31,6 +32,17 @@ fun String.toColor(): Color {
 }
 
 fun Offset.toJsonString(): String = "${x},${y}"
+
+fun Rect.toJsonString(): String = "$left,$top,$right,$bottom"
+
+/** Parses `"left,top,right,bottom"`; malformed or non-finite input yields null. */
+fun String.toRectOrNull(): Rect? {
+    val parts = split(",")
+    if (parts.size != 4) return null
+    val values = parts.map { it.trim().toFloatOrNull() ?: return null }
+    if (values.any { !it.isFinite() }) return null
+    return Rect(values[0], values[1], values[2], values[3])
+}
 
 fun String.toOffset(): Offset {
     val parts = this.split(",")
@@ -181,6 +193,12 @@ data class ElementDto(
     val cornerRadius: Float? = null,
     val strokeStyle: String? = null,
     val bend: String? = null,
+    /**
+     * Axis-aligned oval bounds (`"left,top,right,bottom"`) for a CIRCLE
+     * deformed by an edge-handle resize. Absent keeps the round circle from
+     * [points]. Only meaningful for `shapeType = "CIRCLE"`.
+     */
+    val ellipse: String? = null,
     val startBinding: String? = null,
     val endBinding: String? = null,
     val createdAt: Long? = null,
@@ -346,6 +364,7 @@ fun Element.toDto(): ElementDto = when (this) {
         cornerRadius = cornerRadius.takeIf { it != 0f },
         strokeStyle = strokeStyle.toWireString().takeIf { strokeStyle != StrokeStyle.SOLID },
         bend = bend.toJsonString().takeIf { bend != Offset.Zero },
+        ellipse = ellipse?.toJsonString(),
         startBinding = startBinding,
         endBinding = endBinding,
         createdAt = createdAt.takeIf { it != 0L },
@@ -493,6 +512,7 @@ fun ElementDto.toElement(): Element = when (type) {
         cornerRadius = cornerRadius ?: 0f,
         strokeStyle = strokeStyle.toStrokeStyle(),
         bend = bend?.toOffset() ?: Offset.Zero,
+        ellipse = ellipse?.toRectOrNull(),
         startBinding = startBinding,
         endBinding = endBinding,
         createdAt = createdAt ?: 0L,
@@ -564,6 +584,12 @@ data class SerializableElement(
     val cornerRadius: Float? = null,
     val strokeStyle: String? = null,
     val bend: String? = null,
+    /**
+     * Axis-aligned oval bounds (`"left,top,right,bottom"`) for a CIRCLE
+     * deformed by an edge-handle resize. Absent keeps the round circle from
+     * [points]. Only meaningful for `shapeType = "CIRCLE"`.
+     */
+    val ellipse: String? = null,
     val startBinding: String? = null,
     val endBinding: String? = null,
     val createdAt: Long? = null,
@@ -646,6 +672,7 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     cornerRadius = cornerRadius,
     strokeStyle = strokeStyle,
     bend = bend,
+    ellipse = ellipse,
     startBinding = startBinding,
     endBinding = endBinding,
     createdAt = createdAt,
@@ -689,6 +716,7 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     cornerRadius = cornerRadius,
     strokeStyle = strokeStyle,
     bend = bend,
+    ellipse = ellipse,
     startBinding = startBinding,
     endBinding = endBinding,
     createdAt = createdAt,

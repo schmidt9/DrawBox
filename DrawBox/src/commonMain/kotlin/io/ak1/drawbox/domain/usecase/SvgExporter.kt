@@ -18,6 +18,7 @@ import io.ak1.drawbox.domain.model.resolveStyleAt
 import io.ak1.drawbox.domain.model.textParagraphSpans
 import io.ak1.drawbox.domain.model.visualAabb
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.math.PI
@@ -239,7 +240,9 @@ object SvgExporter {
                 start, end, color, strokeWidth, fillAttr,
                 cornerRadius = shape.cornerRadius, dashAttr = dashAttr,
             )
-            ShapeType.CIRCLE -> circleToSvg(start, end, color, strokeWidth, fillAttr, dashAttr)
+            ShapeType.CIRCLE -> shape.ellipse?.let { oval ->
+                ellipseToSvg(oval, color, strokeWidth, fillAttr, dashAttr)
+            } ?: circleToSvg(start, end, color, strokeWidth, fillAttr, dashAttr)
             ShapeType.TRIANGLE -> triangleToSvg(
                 start, end, color, strokeWidth, fillAttr,
                 cornerRadius = shape.cornerRadius, dashAttr = dashAttr,
@@ -339,6 +342,22 @@ object SvgExporter {
         val radius = sqrt(((end.x - start.x) / 2) * ((end.x - start.x) / 2) + ((end.y - start.y) / 2) * ((end.y - start.y) / 2))
 
         return """<circle cx="$cx" cy="$cy" r="$radius" stroke="$color" stroke-width="$strokeWidth"$dashAttr $fillAttr/>"""
+    }
+
+    /** A circle deformed into an axis-aligned oval by an edge-handle resize. */
+    private fun ellipseToSvg(
+        bounds: Rect,
+        color: String,
+        strokeWidth: Float,
+        fillAttr: String,
+        dashAttr: String,
+    ): String {
+        val cx = bounds.center.x
+        val cy = bounds.center.y
+        val rx = bounds.width / 2
+        val ry = bounds.height / 2
+
+        return """<ellipse cx="$cx" cy="$cy" rx="$rx" ry="$ry" stroke="$color" stroke-width="$strokeWidth"$dashAttr $fillAttr/>"""
     }
 
     private fun triangleToSvg(

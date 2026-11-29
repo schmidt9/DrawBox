@@ -3,6 +3,7 @@
 package io.ak1.drawbox.domain.model
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import kotlin.uuid.ExperimentalUuidApi
@@ -444,6 +445,14 @@ sealed class Element {
         val fillGradient: ShapeGradient? = null,
         override val name: String = "",
         override val layerId: String? = null,
+        /**
+         * Axis-aligned bounds of a [ShapeType.CIRCLE] deformed into an oval by
+         * an edge-handle resize. Null keeps the round circle derived from
+         * [points] (the two diameter endpoints). When set, [points] is kept as
+         * a horizontal diameter for legacy and plugin consumers, but this rect
+         * is the authoritative source for bounds, rendering and hit testing.
+         */
+        val ellipse: Rect? = null,
     ) : Element()
 
     /**

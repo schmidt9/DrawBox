@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -189,28 +190,44 @@ class GeometryTest {
     }
 
     @Test
-    fun circleWithBoundsStaysCircularAndCentered() {
+    fun circleWithBoundsBecomesOval() {
         val circle = Element.Shape(
             shapeType = ShapeType.CIRCLE,
             points = listOf(Offset(0f, 0f), Offset(100f, 0f)),
             strokeColor = Color.Red,
             strokeWidth = 4f,
         )
-        // Drag to a non-square bbox; the circle should snap to the smaller dim.
-        val resized = circle.withBounds(Rect(0f, 0f, 200f, 100f))
+        // A free resize honors the requested bbox exactly: the circle deforms
+        // into an oval instead of snapping to the smaller dimension.
+        val resized = circle.withBounds(Rect(0f, 0f, 200f, 100f)) as Element.Shape
         val newBounds = resized.bounds()
-        // Width should equal height (still a circle), and equal min(200, 100) = 100.
-        assertEquals(100f, newBounds.width, "width")
+        assertEquals(200f, newBounds.width, "width")
         assertEquals(100f, newBounds.height, "height")
+        assertNotNull(resized.ellipse, "deformed circle stores oval bounds")
         // Center should match the requested bounds center.
         assertEquals(100f, newBounds.center.x)
         assertEquals(50f, newBounds.center.y)
     }
 
     @Test
+    fun circleWithSquareBoundsStaysRound() {
+        val circle = Element.Shape(
+            shapeType = ShapeType.CIRCLE,
+            points = listOf(Offset(0f, 0f), Offset(100f, 0f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+        )
+        val resized = circle.withBounds(Rect(0f, 0f, 150f, 150f)) as Element.Shape
+        assertNull(resized.ellipse, "a square bbox keeps the circle representation")
+        assertEquals(150f, resized.bounds().width)
+        assertEquals(150f, resized.bounds().height)
+    }
+
+    @Test
     fun circleResizeKeepsOppositeEdgeAnchored() {
         // Circle bbox (0,0)-(100,100). Drag Right edge to x=150. Left edge
-        // must stay at x=0 after withBounds is applied.
+        // must stay at x=0 after withBounds is applied, and the height must
+        // stay 100, producing an oval.
         val circle = Element.Shape(
             shapeType = ShapeType.CIRCLE,
             points = listOf(Offset(0f, 50f), Offset(100f, 50f)),
@@ -224,8 +241,9 @@ class GeometryTest {
         )
         val resized = circle.withBounds(newBounds) as Element.Shape
         val finalBounds = resized.bounds()
-        // Square (Right-edge drag keeps the dragged horizontal extent as the side).
-        assertEquals(finalBounds.width, finalBounds.height, "circle must stay square")
+        assertEquals(150f, finalBounds.width, "dragged width")
+        assertEquals(100f, finalBounds.height, "height must not change")
+        assertNotNull(resized.ellipse)
         // Left edge anchored.
         assertTrue(kotlin.math.abs(finalBounds.left - 0f) < 0.5f,
             "left ${finalBounds.left} drifted from 0")
@@ -249,7 +267,82 @@ class GeometryTest {
         // TopLeft must stay anchored at (0, 0).
         assertTrue(kotlin.math.abs(finalBounds.left - 0f) < 0.5f, "left drift")
         assertTrue(kotlin.math.abs(finalBounds.top - 0f) < 0.5f, "top drift")
-        assertEquals(finalBounds.width, finalBounds.height)
+        assertEquals(finalBounds.width, finalBounds.height, "corner resize stays square")
+    }
+
+    @Test
+    fun cornerResizePreservesOvalAspectRatio() {
+        val circle = Element.Shape(
+            shapeType = ShapeType.CIRCLE,
+            points = listOf(Offset(0f, 50f), Offset(200f, 50f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+        )
+        val oval = circle.withBounds(Rect(0f, 0f, 200f, 100f)) as Element.Shape
+
+        // Raw drag is 300 x 250 (scales 1.5 and 2.5); height dominates, so the
+        // 2:1 oval grows to 500 x 250 with the top-left anchored.
+        val newBounds = resizeBoundsForElement(oval, ResizeHandle.BottomRight, Offset(300f, 250f))
+        assertRectEquals(Rect(0f, 0f, 500f, 250f), newBounds)
+
+        val resized = oval.withBounds(newBounds) as Element.Shape
+        assertEquals(500f, resized.bounds().width)
+        assertEquals(250f, resized.bounds().height)
+    }
+
+    @Test
+    fun translateMovesOvalBounds() {
+        val circle = Element.Shape(
+            shapeType = ShapeType.CIRCLE,
+            points = listOf(Offset(0f, 50f), Offset(100f, 50f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+        )
+        val oval = circle.withBounds(Rect(0f, 0f, 200f, 100f)) as Element.Shape
+        val moved = oval.translate(Offset(30f, -10f)) as Element.Shape
+        assertRectEquals(Rect(30f, -10f, 230f, 90f), moved.bounds())
+        assertRectEquals(
+            Rect(30f, -10f, 230f, 90f),
+            assertNotNull(moved.ellipse),
+        )
+    }
+
+    @Test
+    fun ovalHitTestUsesEllipseBoundary() {
+        val circle = Element.Shape(
+            shapeType = ShapeType.CIRCLE,
+            points = listOf(Offset(0f, 50f), Offset(100f, 50f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+        )
+        val oval = circle.withBounds(Rect(0f, 0f, 200f, 100f)) as Element.Shape
+        // Center (100,50), rx 100, ry 50.
+        assertTrue(oval.hitTest(Offset(0f, 50f)))       // left extreme
+        assertTrue(oval.hitTest(Offset(200f, 50f)))     // right extreme
+        assertTrue(oval.hitTest(Offset(100f, 0f)))      // top extreme
+        assertTrue(oval.hitTest(Offset(100f, 100f)))    // bottom extreme
+        assertFalse(oval.hitTest(Offset(100f, 50f)))    // center, stroked only
+        assertFalse(oval.hitTest(Offset(0f, 0f)))       // bbox corner, outside the oval
+    }
+
+    @Test
+    fun ovalSerializationRoundTrip() {
+        val circle = Element.Shape(
+            id = "oval",
+            shapeType = ShapeType.CIRCLE,
+            points = listOf(Offset(0f, 50f), Offset(100f, 50f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+        )
+        val oval = circle.withBounds(Rect(10f, 20f, 210f, 120f)) as Element.Shape
+        val json = DrawingSerializer.serialize(
+            PayLoad(bgColor = Color.White, elements = listOf(oval)),
+        )
+        assertTrue(json.contains("\"ellipse\""))
+        val loaded = DrawingSerializer.deserialize(json).elements.single()
+        val loadedOval = assertIs<Element.Shape>(loaded)
+        assertRectEquals(Rect(10f, 20f, 210f, 120f), loadedOval.bounds())
+        assertRectEquals(Rect(10f, 20f, 210f, 120f), assertNotNull(loadedOval.ellipse))
     }
 
     @Test

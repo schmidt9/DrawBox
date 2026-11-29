@@ -2329,27 +2329,47 @@ private fun DrawScope.drawShape(shape: Element.Shape) {
             }
         }
         ShapeType.CIRCLE -> {
-            val center = start + Offset(
-                (end.x - start.x) / 2,
-                (end.y - start.y) / 2
-            )
-            val distance = sqrt((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y))
-            val radius = distance / 2
-            if (fillBrush != null) {
-                drawCircle(
-                    brush = fillBrush,
-                    radius = radius,
-                    center = center,
-                    style = Fill,
+            val oval = shape.ellipse
+            if (oval != null) {
+                if (fillBrush != null) {
+                    drawOval(
+                        brush = fillBrush,
+                        topLeft = oval.topLeft,
+                        size = oval.size,
+                        style = Fill,
+                    )
+                }
+                if (hasStroke) {
+                    drawOval(
+                        color = shape.strokeColor,
+                        topLeft = oval.topLeft,
+                        size = oval.size,
+                        style = shape.strokeDrawStyle(),
+                    )
+                }
+            } else {
+                val center = start + Offset(
+                    (end.x - start.x) / 2,
+                    (end.y - start.y) / 2
                 )
-            }
-            if (hasStroke) {
-                drawCircle(
-                    color = shape.strokeColor,
-                    radius = radius,
-                    center = center,
-                    style = shape.strokeDrawStyle(),
-                )
+                val distance = sqrt((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y))
+                val radius = distance / 2
+                if (fillBrush != null) {
+                    drawCircle(
+                        brush = fillBrush,
+                        radius = radius,
+                        center = center,
+                        style = Fill,
+                    )
+                }
+                if (hasStroke) {
+                    drawCircle(
+                        color = shape.strokeColor,
+                        radius = radius,
+                        center = center,
+                        style = shape.strokeDrawStyle(),
+                    )
+                }
             }
         }
         ShapeType.TRIANGLE -> {
