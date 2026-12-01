@@ -416,6 +416,9 @@ class DrawBoxController(
     /** Ungroup the single selected group at the current scope. */
     fun ungroupSelection() = onIntent(Intent.UngroupSelected)
 
+    /** Union the selected rectangles/circles/polygons into one compound shape. */
+    fun unionSelection() = onIntent(Intent.UnionSelected)
+
     /** Deep-copy the selection with an offset and select the copy. */
     fun duplicateSelection() = onIntent(Intent.DuplicateSelected)
 

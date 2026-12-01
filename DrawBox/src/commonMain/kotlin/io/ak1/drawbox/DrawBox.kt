@@ -120,6 +120,7 @@ import io.ak1.drawbox.domain.model.hiddenLayerTopLevelIds
 import io.ak1.drawbox.domain.model.hittableElements
 import io.ak1.drawbox.domain.model.pathToElement
 import io.ak1.drawbox.domain.model.pointerInElementParentFrame
+import io.ak1.drawbox.domain.model.polygonContours
 import io.ak1.drawbox.domain.model.resolveHitPath
 import io.ak1.drawbox.domain.model.resolveTap
 import io.ak1.drawbox.domain.model.resizeBoundsForElement
@@ -2379,14 +2380,23 @@ private fun DrawScope.drawShape(shape: Element.Shape) {
             drawArrowShape(shape)
         }
         ShapeType.POLYGON -> {
+            val contours = shape.polygonContours().filter { it.size >= 2 }
+            if (contours.isEmpty()) return
             val path = Path().apply {
-                moveTo(shape.points.first().x, shape.points.first().y)
-                for (i in 1 until shape.points.size) {
-                    lineTo(shape.points[i].x, shape.points[i].y)
+                contours.forEach { contour ->
+                    moveTo(contour.first().x, contour.first().y)
+                    for (i in 1 until contour.size) {
+                        lineTo(contour[i].x, contour[i].y)
+                    }
+                    if (contour.size >= 3) close()
                 }
-                if (shape.points.size >= 3) close()
+                if (contours.size > 1) {
+                    // Compound union outline: nested contours are holes.
+                    fillType = PathFillType.EvenOdd
+                }
             }
-            if (fillBrush != null && shape.points.size >= 3) {
+            val closed = contours.any { it.size >= 3 }
+            if (fillBrush != null && closed) {
                 drawPath(path, brush = fillBrush, style = Fill)
             }
             if (hasStroke) {

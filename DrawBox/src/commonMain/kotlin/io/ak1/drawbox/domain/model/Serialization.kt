@@ -53,6 +53,37 @@ fun String.toOffset(): Offset {
     }
 }
 
+/** Parses `"x,y"`; malformed or non-finite input yields null. */
+private fun String.toOffsetOrNull(): Offset? {
+    val parts = split(",")
+    if (parts.size != 2) return null
+    val x = parts[0].trim().toFloatOrNull() ?: return null
+    val y = parts[1].trim().toFloatOrNull() ?: return null
+    if (!x.isFinite() || !y.isFinite()) return null
+    return Offset(x, y)
+}
+
+/**
+ * Parses compound-polygon contours. Malformed points are dropped and rings
+ * with fewer than three valid vertices are discarded, so a corrupted entry
+ * degrades to the legacy single-contour [ElementDto.points] path.
+ */
+private fun List<List<String>>?.toContoursOrEmpty(): List<List<Offset>> =
+    orEmpty().mapNotNull { ring ->
+        ring.mapNotNull { it.toOffsetOrNull() }.takeIf { it.size >= 3 }
+    }
+
+private fun List<Offset>.absoluteArea(): Float {
+    if (size < 3) return 0f
+    var twice = 0f
+    for (i in indices) {
+        val a = this[i]
+        val b = this[(i + 1) % size]
+        twice += a.x * b.y - b.x * a.y
+    }
+    return kotlin.math.abs(twice) * 0.5f
+}
+
 /**
  * Encode a [Element.PathSample] as a comma-separated string. Chosen over a
  * JSON-object form to keep PEN strokes (which can have thousands of samples)
@@ -264,6 +295,14 @@ data class ElementDto(
      * frame. Null/absent on leaf elements and in legacy files.
      */
     val children: List<ElementDto>? = null,
+    /**
+     * Compound outline of a [ShapeType.POLYGON] produced by a boolean
+     * operation, one `"x,y"` point list per closed contour. Absent/null keeps
+     * the single contour in [points]. Filled with the even-odd rule, so nested
+     * contours are holes. Additive optional field (format version unchanged):
+     * older readers drop it and render only the largest contour in [points].
+     */
+    val contours: List<List<String>>? = null,
     /** Auto-assigned display name; absent in legacy files. */
     val name: String? = null,
     /** Owning layer id; null/absent when the element is unattached. */
@@ -372,6 +411,11 @@ fun Element.toDto(): ElementDto = when (this) {
         strokeEnabled = false.takeIf { !strokeEnabled },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        contours = if (shapeType == ShapeType.POLYGON && contours.size > 1) {
+            contours.map { contour -> contour.map { it.toJsonString() } }
+        } else {
+            null
+        },
     )
     is Element.Group -> ElementDto(
         id = id,
@@ -498,28 +542,39 @@ fun ElementDto.toElement(): Element = when (type) {
             },
         )
     }
-    "Shape" -> Element.Shape(
-        id = id,
-        shapeType = shapeType?.toShapeType() ?: ShapeType.RECTANGLE,
-        points = points.map { it.toOffset() },
-        strokeColor = strokeColor.toColor(),
-        fillColor = fillColor?.toColor(),
-        fillGradient = fillGradient?.toShapeGradient(),
-        strokeEnabled = strokeEnabled ?: true,
-        strokeWidth = strokeWidth,
-        zIndex = zIndex,
-        rotation = rotation ?: 0f,
-        cornerRadius = cornerRadius ?: 0f,
-        strokeStyle = strokeStyle.toStrokeStyle(),
-        bend = bend?.toOffset() ?: Offset.Zero,
-        ellipse = ellipse?.toRectOrNull(),
-        startBinding = startBinding,
-        endBinding = endBinding,
-        createdAt = createdAt ?: 0L,
-        modifiedAt = modifiedAt ?: createdAt ?: 0L,
-        name = name ?: "",
-        layerId = layerId,
-    )
+    "Shape" -> {
+        val parsedContours = contours.toContoursOrEmpty()
+        Element.Shape(
+            id = id,
+            shapeType = shapeType?.toShapeType() ?: ShapeType.RECTANGLE,
+            // `points` is authored as the largest outer contour when compound
+            // contours are present; recompute it so a hand-edited file stays
+            // consistent with `polygonContours()`.
+            points = if (parsedContours.isNotEmpty()) {
+                parsedContours.maxBy { it.absoluteArea() }
+            } else {
+                points.map { it.toOffset() }
+            },
+            strokeColor = strokeColor.toColor(),
+            fillColor = fillColor?.toColor(),
+            fillGradient = fillGradient?.toShapeGradient(),
+            strokeEnabled = strokeEnabled ?: true,
+            strokeWidth = strokeWidth,
+            zIndex = zIndex,
+            rotation = rotation ?: 0f,
+            cornerRadius = cornerRadius ?: 0f,
+            strokeStyle = strokeStyle.toStrokeStyle(),
+            bend = bend?.toOffset() ?: Offset.Zero,
+            ellipse = ellipse?.toRectOrNull(),
+            startBinding = startBinding,
+            endBinding = endBinding,
+            createdAt = createdAt ?: 0L,
+            modifiedAt = modifiedAt ?: createdAt ?: 0L,
+            name = name ?: "",
+            layerId = layerId,
+            contours = parsedContours,
+        )
+    }
     "Group" -> Element.Group(
         id = id,
         zIndex = zIndex,
@@ -621,6 +676,8 @@ data class SerializableElement(
     /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
     val textVerticalAlignment: String? = null,
     val children: List<SerializableElement>? = null,
+    /** Compound polygon contours; see [ElementDto.contours]. */
+    val contours: List<List<String>>? = null,
     /** Auto-assigned display name; absent in legacy files. */
     val name: String? = null,
     /** Owning layer id; absent when the element is unattached. */
@@ -697,6 +754,7 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
     children = children?.map { it.toSerializableElement() },
+    contours = contours,
     name = name,
     layerId = layerId,
 )
@@ -741,6 +799,7 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
     children = children?.map { it.toElementDto() },
+    contours = contours,
     name = name,
     layerId = layerId,
 )

@@ -26,6 +26,7 @@ import io.ak1.drawbox.domain.model.flattenElements
 import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.hitTest
 import io.ak1.drawbox.domain.model.mapElementById
+import io.ak1.drawbox.domain.model.mapped
 import io.ak1.drawbox.domain.model.normalizeTextRuns
 import io.ak1.drawbox.domain.model.remapTextRunsAfterEdit
 import io.ak1.drawbox.domain.model.removeElementsByIds
@@ -56,6 +57,12 @@ data class DuplicateResult(
 data class PasteResult(
     val elements: List<Element>,
     val selectedIds: Set<String>,
+)
+
+/** Result of [UseCase.unionSelected]. */
+data class UnionResult(
+    val elements: List<Element>,
+    val selectedShapeId: String,
 )
 
 class UseCase {
@@ -426,7 +433,7 @@ class UseCase {
             if (last != null && (last - point).getDistance() < POLYGON_POINT_EPSILON) {
                 el
             } else {
-                el.copy(points = el.points + point).touched()
+                el.copy(points = el.points + point, contours = emptyList()).touched()
             }
         } else {
             el
@@ -443,9 +450,9 @@ class UseCase {
             // moving endpoint instead of replacing the start vertex; once a
             // second vertex exists, subsequent updates move that endpoint.
             if (el.points.size < 2) {
-                el.copy(points = el.points + point).touched()
+                el.copy(points = el.points + point, contours = emptyList()).touched()
             } else {
-                el.copy(points = el.points.dropLast(1) + point).touched()
+                el.copy(points = el.points.dropLast(1) + point, contours = emptyList()).touched()
             }
         } else {
             el
@@ -609,6 +616,94 @@ class UseCase {
             .mapIndexed { index, element -> element.withZIndex(index) }
 
         return elements.replaceScopeChildren(groupPath, rebuilt)
+    }
+
+    /**
+     * Boolean union of the selected direct children of [groupPath]. Only
+     * rectangles, circles/ovals and polygons participate; anything else makes
+     * the whole operation a no-op (`null`).
+     *
+     * The result is one compound [ShapeType.POLYGON] whose geometry is the
+     * union outline (holes become nested contours), styled after the first
+     * selected shape — [orderedIds] supplies that first shape (marquee coverage
+     * order); when it is empty the lowest z-indexed selected shape is used.
+     * Originals are removed and the result is appended as the topmost sibling,
+     * matching Visio's Union. The new shape id is returned for selection.
+     */
+    @OptIn(ExperimentalTime::class)
+    fun unionSelected(
+        elements: List<Element>,
+        groupPath: List<String>,
+        ids: Set<String>,
+        orderedIds: List<String> = emptyList(),
+    ): UnionResult? {
+        val scope = elements.childrenAt(groupPath)
+        val selected = scope.filter { it.id in ids }.sortedBy { it.zIndex }
+        if (selected.size < 2) return null
+        val shapes = selected.map { it as? Element.Shape ?: return null }
+        if (shapes.any { !it.shapeType.supportsUnion() }) return null
+        val first = orderedIds.asSequence()
+            .mapNotNull { id -> shapes.firstOrNull { it.id == id } }
+            .firstOrNull()
+            ?: shapes.first()
+        val contours = unionContours(shapes) ?: return null
+        val largest = contours.maxBy { contourArea(it) }
+        val now = Clock.System.now().toEpochMilliseconds()
+
+        val allPoints = contours.flatten()
+        val resultBounds = Rect(
+            left = allPoints.minOf { it.x },
+            top = allPoints.minOf { it.y },
+            right = allPoints.maxOf { it.x },
+            bottom = allPoints.maxOf { it.y },
+        )
+        // Gradients are stored in absolute coordinates. Remap from the first
+        // shape's box to the result box so the inherited pattern spans the
+        // merged outline. A rotated first shape keeps its gradient verbatim:
+        // rotating the endpoints is a different (and rarely used) case.
+        val inheritedGradient = first.fillGradient?.let { gradient ->
+            if (first.rotation == 0f) {
+                gradient.mapped(first.bounds(), resultBounds)
+            } else {
+                gradient
+            }
+        }
+        val inheritedLayerId = if (groupPath.isEmpty()) {
+            shapes.map { it.layerId }.distinct().singleOrNull()
+        } else {
+            null
+        }
+        val name = first.name.takeIf { it.isNotBlank() }
+            ?: uniqueElementName("Polygon", elements.usedElementNames())
+
+        val union = Element.Shape(
+            shapeType = ShapeType.POLYGON,
+            points = largest,
+            contours = contours,
+            strokeColor = first.strokeColor,
+            fillColor = first.fillColor,
+            strokeEnabled = first.strokeEnabled,
+            strokeWidth = first.strokeWidth,
+            strokeStyle = first.strokeStyle,
+            fillGradient = inheritedGradient,
+            rotation = 0f,
+            ellipse = null,
+            createdAt = now,
+            modifiedAt = now,
+            name = name,
+            layerId = inheritedLayerId,
+        )
+        val selectedIds = shapes.mapTo(hashSetOf()) { it.id }
+        val survivors = scope.sortedBy { it.zIndex }
+            .filter { it.id !in selectedIds }
+        // Visio puts the produced shape on top of its containing shape.
+        val rebuilt = (survivors + union).mapIndexed { index, element ->
+            element.withZIndex(index)
+        }
+        return UnionResult(
+            elements = elements.replaceScopeChildren(groupPath, rebuilt),
+            selectedShapeId = union.id,
+        )
     }
 
     /**
@@ -1040,7 +1135,9 @@ class UseCase {
                     Element.PathSample(p, w)
                 },
             ).touched()
-            is Element.Shape -> el.copy(points = newPoints).touched()
+            // A manual point replacement invalidates compound (Union)
+            // geometry: `points` becomes the whole outline again.
+            is Element.Shape -> el.copy(points = newPoints, contours = emptyList()).touched()
             is Element.Image -> el.copy(points = newPoints).touched()
             // Text geometry is topLeft + wrapWidth + measuredHeight; the
             // point-list intent doesn't apply. Treat as a no-op so multi-

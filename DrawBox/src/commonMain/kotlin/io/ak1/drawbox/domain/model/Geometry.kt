@@ -44,8 +44,10 @@ fun Element.bounds(): Rect = when (this) {
         // The bbox is the square inscribing the circle.
         ShapeType.CIRCLE -> ellipse ?: circleBounds(points)
         ShapeType.LINE, ShapeType.ARROW -> lineArrowBounds(this)
-        // Every polygon vertex is part of the rendered shape.
-        ShapeType.POLYGON -> pointsBounds(points)
+        // Every polygon vertex is part of the rendered shape. A compound
+        // polygon (boolean operation) may have several contours; all of them
+        // contribute to the bounds.
+        ShapeType.POLYGON -> pointsBounds(polygonContours().flatten())
         // Rectangles + triangles render from points[0] to points.last(); the
         // intermediate points (if any) are dead weight from older code that
         // appended on every drag tick. Match what the renderer actually draws.
@@ -92,6 +94,15 @@ fun Element.visualAabb(): Rect {
  */
 fun contentBounds(elements: List<Element>): Rect? =
     elements.map { it.visualAabb() }.reduceOrNull { acc, rect -> acc.union(rect) }
+
+/**
+ * Closed contours that make up this shape's outline. A compound
+ * [ShapeType.POLYGON] (produced by a boolean operation) stores its geometry in
+ * [Element.Shape.contours]; every other shape is the single contour in
+ * [Element.Shape.points].
+ */
+internal fun Element.Shape.polygonContours(): List<List<Offset>> =
+    if (shapeType == ShapeType.POLYGON && contours.isNotEmpty()) contours else listOf(points)
 
 private fun lineArrowBounds(shape: Element.Shape): Rect {
     if (shape.points.size < 2) return pointsBounds(shape.points)
@@ -394,9 +405,11 @@ private fun hitTestShape(
     tolerance: Float,
 ): Boolean {
     val hitRadius = tolerance + shape.strokeWidth * 0.5f
-    if (shape.points.size < 2) return false
-    val start = shape.points[0]
-    val end = shape.points.last()
+    // A compound polygon may keep an empty `points` fallback in malformed
+    // files; its contours are still hittable.
+    if (shape.points.size < 2 && shape.contours.isEmpty()) return false
+    val start = shape.points.firstOrNull() ?: Offset.Zero
+    val end = shape.points.lastOrNull() ?: start
     return when (shape.shapeType) {
         ShapeType.RECTANGLE -> {
             if (shape.hasFill) {
@@ -462,20 +475,18 @@ private fun hitTestShape(
             }
         }
         ShapeType.POLYGON -> {
-            val vertices = shape.points
-            when {
-                vertices.isEmpty() -> false
-                vertices.size == 1 -> distance(vertices[0], p) <= hitRadius
-                vertices.size == 2 -> distanceToSegment(p, vertices[0], vertices[1]) <= hitRadius
-                shape.hasFill -> {
-                    pointInPolygon(p, vertices) ||
-                        polygonEdges(vertices).any { (a, b) ->
-                            distanceToSegment(p, a, b) <= hitRadius
-                        }
-                }
-                else -> polygonEdges(vertices).any { (a, b) ->
-                    distanceToSegment(p, a, b) <= hitRadius
-                }
+            // Compound polygons are filled with the even-odd rule: a point is
+            // inside when an odd number of contours contain it. This makes
+            // nested contours holes and separate contours disjoint parts.
+            val contours = shape.polygonContours()
+            val edges = contours.flatMap { polygonEdges(it) }
+            if (shape.hasFill) {
+                val inside = contours.count {
+                    it.size >= 3 && pointInPolygon(p, it)
+                } % 2 == 1
+                inside || edges.any { (a, b) -> distanceToSegment(p, a, b) <= hitRadius }
+            } else {
+                edges.any { (a, b) -> distanceToSegment(p, a, b) <= hitRadius }
             }
         }
     }
@@ -536,6 +547,7 @@ fun Element.translate(delta: Offset): Element = when (this) {
     ).touched()
     is Element.Shape -> copy(
         points = points.map { it + delta },
+        contours = contours.map { contour -> contour.map { it + delta } },
         fillGradient = fillGradient?.translated(delta),
         ellipse = ellipse?.translate(delta.x, delta.y),
     ).touched()
@@ -638,7 +650,10 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
             val old = bounds()
             val resized = when (shapeType) {
                 ShapeType.CIRCLE -> resizeCircle(this, safeBounds)
-                ShapeType.POLYGON -> copy(points = scalePoints(points, old, safeBounds))
+                ShapeType.POLYGON -> copy(
+                    points = scalePoints(points, old, safeBounds),
+                    contours = contours.map { scalePoints(it, old, safeBounds) },
+                )
                 else -> {
                     if (points.size < 2) {
                         copy(points = listOf(safeBounds.topLeft, safeBounds.bottomRight))
@@ -715,7 +730,7 @@ private fun ShapeGradient.translated(delta: Offset): ShapeGradient =
     copy(start = start + delta, end = end + delta)
 
 /** Map gradient endpoints through the same normalized bounds map as the points. */
-private fun ShapeGradient.mapped(from: Rect, to: Rect): ShapeGradient =
+internal fun ShapeGradient.mapped(from: Rect, to: Rect): ShapeGradient =
     copy(
         start = mapCorner(start, from, to),
         end = mapCorner(end, from, to),

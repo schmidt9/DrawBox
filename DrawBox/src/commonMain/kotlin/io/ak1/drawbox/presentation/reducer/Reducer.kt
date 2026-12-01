@@ -54,6 +54,7 @@ class Reducer(
         is Intent.DeleteElement -> state.snapshot().copy(
             elements = useCase.deleteElement(intent.elementId, state.elements),
             selectedIds = state.selectedIds - intent.elementId,
+            selectionOrder = state.selectionOrder - intent.elementId,
             activePolygonId = if (state.activePolygonId == intent.elementId) {
                 null
             } else {
@@ -88,7 +89,10 @@ class Reducer(
             ).target
             if (hit is Element.Text) {
                 // Opening an editor is a selection change, not a document edit.
-                state.copy(selectedIds = setOf(hit.id))
+                state.copy(
+                    selectedIds = setOf(hit.id),
+                    selectionOrder = listOf(hit.id),
+                )
             } else {
                 // TEXT mode never keeps a selection: a text that was just
                 // edited must not stay selected while a new one is typed.
@@ -104,7 +108,7 @@ class Reducer(
                         bold = state.currentItemTextBold,
                         italic = state.currentItemTextItalic,
                     ),
-                ).copy(selectedIds = emptySet())
+                ).copy(selectedIds = emptySet(), selectionOrder = emptyList())
             }
         }
         is Intent.UpdateText -> state.snapshot().copy(
@@ -208,6 +212,7 @@ class Reducer(
             else state.copy(
                 elements = useCase.deleteElement(intent.id, state.elements),
                 selectedIds = state.selectedIds - intent.id,
+                selectionOrder = state.selectionOrder - intent.id,
                 activePolygonId = state.activePolygonId?.takeIf { it != intent.id },
                 // The gesture produced nothing, so drop the snapshot
                 // InsertNewShape pushed instead of leaving a no-op undo step.
@@ -253,6 +258,7 @@ class Reducer(
                 state.copy(
                     elements = useCase.deleteElement(id, state.elements),
                     selectedIds = state.selectedIds - id,
+                    selectionOrder = state.selectionOrder - id,
                     history = state.history.dropLast(1),
                     activePolygonId = null,
                 )
@@ -265,6 +271,7 @@ class Reducer(
             state.copy(
                 elements = useCase.deleteElement(id, state.elements),
                 selectedIds = state.selectedIds - id,
+                selectionOrder = state.selectionOrder - id,
                 history = state.history.dropLast(1),
                 activePolygonId = null,
             )
@@ -321,8 +328,14 @@ class Reducer(
                 history = nextHistory,
                 mode = intent.mode,
                 selectedIds = nextSelected,
+                selectionOrder = if (intent.mode == Mode.SELECT) {
+                    state.selectionOrder.filter { it in nextSelected }
+                } else {
+                    emptyList()
+                },
                 groupPath = if (intent.mode == Mode.SELECT) state.groupPath else emptyList(),
                 marqueeRect = null,
+                marqueeOrder = emptyList(),
                 activePolygonId = if (intent.mode == Mode.POLYGON) activeId else null,
                 toolMemory = nextMemory,
                 strokeColor = restored?.strokeColor ?: state.strokeColor,
@@ -350,11 +363,16 @@ class Reducer(
             when {
                 target == null -> state.copy(
                     selectedIds = emptySet(),
+                    selectionOrder = emptyList(),
                     groupPath = emptyList(),
                 )
-                resolution.insideEnteredScope -> state.copy(selectedIds = setOf(target.id))
+                resolution.insideEnteredScope -> state.copy(
+                    selectedIds = setOf(target.id),
+                    selectionOrder = listOf(target.id),
+                )
                 else -> state.copy(
                     selectedIds = setOf(target.id),
+                    selectionOrder = listOf(target.id),
                     groupPath = emptyList(),
                 )
             }
@@ -370,10 +388,15 @@ class Reducer(
                 val basePath = if (resolution.insideEnteredScope) path else emptyList()
                 val nextPath = basePath + target.id
                 val nextTarget = resolution.hitPath.getOrNull(nextPath.size) ?: target
-                state.copy(groupPath = nextPath, selectedIds = setOf(nextTarget.id))
+                state.copy(
+                    groupPath = nextPath,
+                    selectedIds = setOf(nextTarget.id),
+                    selectionOrder = listOf(nextTarget.id),
+                )
             } else {
                 state.copy(
                     selectedIds = setOf(target.id),
+                    selectionOrder = listOf(target.id),
                     groupPath = if (resolution.insideEnteredScope) path else emptyList(),
                 )
             }
@@ -389,7 +412,10 @@ class Reducer(
             )
             val hit = resolution.target
             if (hit is Element.Text) {
-                state.copy(selectedIds = setOf(hit.id))
+                state.copy(
+                    selectedIds = setOf(hit.id),
+                    selectionOrder = listOf(hit.id),
+                )
             } else {
                 state
             }
@@ -415,6 +441,7 @@ class Reducer(
                     state.snapshot().copy(
                         elements = nextElements,
                         selectedIds = setOf(newGroupId),
+                        selectionOrder = listOf(newGroupId),
                     )
                 }
             }
@@ -432,7 +459,33 @@ class Reducer(
                         state.selectedIds,
                     ),
                     selectedIds = group.children.mapTo(hashSetOf()) { it.id },
+                    selectionOrder = group.children.map { it.id },
                 )
+            }
+        }
+        is Intent.UnionSelected -> {
+            val scopeIds = state.elements
+                .childrenAt(state.groupPath)
+                .mapTo(hashSetOf()) { it.id }
+            if (state.selectedIds.count { it in scopeIds } < 2) {
+                state
+            } else {
+                val orderedIds = state.selectionOrder.filter { it in state.selectedIds }
+                val result = useCase.unionSelected(
+                    state.elements,
+                    state.groupPath,
+                    state.selectedIds,
+                    orderedIds,
+                )
+                if (result == null) {
+                    state
+                } else {
+                    state.snapshot().copy(
+                        elements = result.elements,
+                        selectedIds = setOf(result.selectedShapeId),
+                        selectionOrder = listOf(result.selectedShapeId),
+                    )
+                }
             }
         }
         is Intent.DuplicateSelected -> {
@@ -447,6 +500,7 @@ class Reducer(
                 state.snapshot().copy(
                     elements = result.elements,
                     selectedIds = result.selectedIds,
+                    selectionOrder = orderedSelectionIds(result.elements, result.selectedIds),
                 )
             }
         }
@@ -464,31 +518,69 @@ class Reducer(
                 state.snapshot().copy(
                     elements = result.elements,
                     selectedIds = result.selectedIds,
+                    selectionOrder = orderedSelectionIds(result.elements, result.selectedIds),
                     groupPath = emptyList(),
                 )
             }
         }
         is Intent.ExitGroup -> {
             if (state.groupPath.isEmpty()) {
-                state.copy(selectedIds = emptySet())
+                state.copy(selectedIds = emptySet(), selectionOrder = emptyList())
             } else {
                 val exitedId = state.groupPath.last()
                 state.copy(
                     groupPath = state.groupPath.dropLast(1),
                     selectedIds = setOf(exitedId),
+                    selectionOrder = listOf(exitedId),
                 )
             }
         }
-        is Intent.SetMarqueeRect -> state.copy(marqueeRect = intent.rect)
-        is Intent.CommitMarquee -> state.copy(
-            selectedIds = useCase.selectInRect(
+        is Intent.SetMarqueeRect -> {
+            val rect = intent.rect
+            if (rect == null) {
+                state.copy(marqueeRect = null, marqueeOrder = emptyList())
+            } else {
+                // Accumulate coverage order from every drag tick: the first
+                // shape the growing rectangle touches is the "first selected"
+                // shape for style inheritance. Shapes entering on the same
+                // tick are ordered by z-index.
+                val covered = useCase.selectInRect(
+                    state.hittableElements(),
+                    rect,
+                    state.groupPath,
+                )
+                val newlyCovered = state.elements.childrenAt(state.groupPath)
+                    .filter { it.id in covered && it.id !in state.marqueeOrder }
+                    .sortedBy { it.zIndex }
+                    .map { it.id }
+                state.copy(
+                    marqueeRect = rect,
+                    marqueeOrder = state.marqueeOrder + newlyCovered,
+                )
+            }
+        }
+        is Intent.CommitMarquee -> {
+            val selected = useCase.selectInRect(
                 state.hittableElements(),
                 intent.rect,
                 state.groupPath,
-            ),
-            marqueeRect = null,
+            )
+            val ordered = state.marqueeOrder.filter { it in selected } +
+                state.elements.childrenAt(state.groupPath)
+                    .filter { it.id in selected && it.id !in state.marqueeOrder }
+                    .sortedBy { it.zIndex }
+                    .map { it.id }
+            state.copy(
+                selectedIds = selected,
+                selectionOrder = ordered,
+                marqueeRect = null,
+                marqueeOrder = emptyList(),
+            )
+        }
+        is Intent.ClearSelection -> state.copy(
+            selectedIds = emptySet(),
+            selectionOrder = emptyList(),
         )
-        is Intent.ClearSelection -> state.copy(selectedIds = emptySet())
         is Intent.DeleteSelected -> {
             if (state.selectedIds.isEmpty()) state
             else {
@@ -496,6 +588,7 @@ class Reducer(
                 state.snapshot().copy(
                     elements = nextElements,
                     selectedIds = emptySet(),
+                    selectionOrder = emptyList(),
                     groupPath = nextElements.sanitizeGroupPath(state.groupPath),
                     activePolygonId = state.activePolygonId?.takeIf { it !in state.selectedIds },
                 )
@@ -603,10 +696,12 @@ class Reducer(
             if (next === state.elements) state
             else {
                 val base = if (!state.erasingSessionDirty) state.snapshot() else state
+                val selected = state.selectedIds.intersect(next.map { it.id }.toSet())
                 base.copy(
                     elements = next,
                     erasingSessionDirty = true,
-                    selectedIds = state.selectedIds.intersect(next.map { it.id }.toSet()),
+                    selectedIds = selected,
+                    selectionOrder = state.selectionOrder.filter { it in selected },
                     activePolygonId = state.activePolygonId?.takeIf { id ->
                         next.any { it.id == id }
                     },
@@ -730,6 +825,7 @@ class Reducer(
                     layers = state.layers.filterNot { it.id == intent.id },
                     elements = nextElements,
                     selectedIds = state.selectedIds - removedIds,
+                    selectionOrder = state.selectionOrder.filter { it !in removedIds },
                     groupPath = nextElements.sanitizeGroupPath(
                         nextElements.sanitizeGroupPathForExcludedIds(
                             state.groupPath,
@@ -785,27 +881,33 @@ class Reducer(
         // History
         is Intent.Undo -> {
             val prev = state.history.lastOrNull() ?: return@reduce state
+            val selected = state.selectedIds.intersect(prev.elements.map { it.id }.toSet())
             state.copy(
                 elements = prev.elements,
                 layers = prev.layers,
                 history = state.history.dropLast(1),
                 future = (state.future + StateSnapshot(state.elements, state.layers))
                     .takeLast(HISTORY_CAP),
-                selectedIds = state.selectedIds.intersect(prev.elements.map { it.id }.toSet()),
+                selectedIds = selected,
+                selectionOrder = state.selectionOrder.filter { it in selected },
                 groupPath = emptyList(),
+                marqueeOrder = emptyList(),
                 activePolygonId = null,
             )
         }
         is Intent.Redo -> {
             val next = state.future.lastOrNull() ?: return@reduce state
+            val selected = state.selectedIds.intersect(next.elements.map { it.id }.toSet())
             state.copy(
                 elements = next.elements,
                 layers = next.layers,
                 future = state.future.dropLast(1),
                 history = (state.history + StateSnapshot(state.elements, state.layers))
                     .takeLast(HISTORY_CAP),
-                selectedIds = state.selectedIds.intersect(next.elements.map { it.id }.toSet()),
+                selectedIds = selected,
+                selectionOrder = state.selectionOrder.filter { it in selected },
                 groupPath = emptyList(),
+                marqueeOrder = emptyList(),
                 activePolygonId = null,
             )
         }
@@ -821,6 +923,13 @@ class Reducer(
      */
     fun hitTopmost(elements: List<Element>, point: Offset, tolerance: Float): Element? =
         useCase.hitTopmost(elements, point, tolerance)
+
+    /** Selected ids ordered by z-index, for producers without coverage order. */
+    private fun orderedSelectionIds(elements: List<Element>, ids: Set<String>): List<String> =
+        elements.flattenElements()
+            .filter { it.id in ids }
+            .sortedBy { it.zIndex }
+            .map { it.id }
 
     /** Push current elements and layers onto [State.history] and clear [State.future]. */
     private fun State.snapshot(): State = copy(
@@ -840,6 +949,7 @@ class Reducer(
         return state.copy(
             elements = useCase.deleteElement(last.id, state.elements),
             selectedIds = state.selectedIds - last.id,
+            selectionOrder = state.selectionOrder - last.id,
             activePolygonId = state.activePolygonId?.takeIf { it != last.id },
             history = state.history.dropLast(1),
         )
@@ -875,6 +985,7 @@ class Reducer(
         val excludedIds = elements.subtreeIdsOf(excluded)
         return copy(
             selectedIds = selectedIds - excludedIds,
+            selectionOrder = selectionOrder.filter { it !in excludedIds },
             groupPath = elements.sanitizeGroupPathForExcludedIds(groupPath, excluded),
             activePolygonId = activePolygonId?.takeIf { it !in excludedIds },
         )

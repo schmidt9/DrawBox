@@ -385,6 +385,15 @@ sealed class Intent {
     data object UngroupSelected : Intent()
 
     /**
+     * Boolean-union the selected direct children of the current scope into one
+     * compound polygon. Only rectangles, circles/ovals and polygons are
+     * supported; any other selected kind makes this a no-op. The result takes
+     * the style of the first selected shape (marquee coverage order) and
+     * becomes the sole selection. Snapshots history once.
+     */
+    data object UnionSelected : Intent()
+
+    /**
      * Deep-copy the selected direct children of the current scope, offset the
      * copies, and select them. Snapshots history once.
      */

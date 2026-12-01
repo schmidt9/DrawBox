@@ -453,6 +453,19 @@ sealed class Element {
          * is the authoritative source for bounds, rendering and hit testing.
          */
         val ellipse: Rect? = null,
+        /**
+         * Compound outline for a [ShapeType.POLYGON] produced by a boolean
+         * operation (Union). Empty means the shape is the single contour in
+         * [points]. When non-empty this list is authoritative: the shape is
+         * filled with the even-odd rule, so nested contours become holes and
+         * separate contours are disjoint parts. [points] mirrors the largest
+         * outer contour so legacy readers and plugin selection still see a
+         * usable outline (holes are not visible to them).
+         *
+         * Every contour is stored in the same unrotated parent frame as
+         * [points]; [rotation] is applied at render time.
+         */
+        val contours: List<List<Offset>> = emptyList(),
     ) : Element()
 
     /**

@@ -235,6 +235,22 @@ data class State(
      * [Intent.EndErase]; not persisted.
      */
     val erasingSessionDirty: Boolean = false,
+    /**
+     * Selected ids in the order they entered the selection. [selectedIds]
+     * stays the authoritative unordered set; this list only supplies a
+     * deterministic "first selected" for operations such as Union. A marquee
+     * fills it with the order in which shapes were covered while the rectangle
+     * grew. Always sanitize against [selectedIds] before reading. Transient:
+     * not serialized.
+     */
+    val selectionOrder: List<String> = emptyList(),
+    /**
+     * IDs covered by the in-progress marquee, in coverage order, accumulated
+     * from each [Intent.SetMarqueeRect] tick. Committed into
+     * [selectionOrder] on [Intent.CommitMarquee] and cleared when the marquee
+     * ends or is cancelled. Transient: not serialized.
+     */
+    val marqueeOrder: List<String> = emptyList(),
 )
 
 /**

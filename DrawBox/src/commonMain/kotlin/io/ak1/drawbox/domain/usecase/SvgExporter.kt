@@ -14,6 +14,7 @@ import io.ak1.drawbox.domain.model.blockStyle
 import io.ak1.drawbox.domain.model.bounds
 import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.normalizeTextRuns
+import io.ak1.drawbox.domain.model.polygonContours
 import io.ak1.drawbox.domain.model.resolveStyleAt
 import io.ak1.drawbox.domain.model.textParagraphSpans
 import io.ak1.drawbox.domain.model.visualAabb
@@ -256,7 +257,7 @@ object SvgExporter {
                 bend = shape.bend, dashAttr = dashAttr,
             )
             ShapeType.POLYGON -> polygonToSvg(
-                shape.points, color, strokeWidth, fillAttr, dashAttr,
+                shape.polygonContours(), color, strokeWidth, fillAttr, dashAttr,
             )
         }
 
@@ -294,19 +295,35 @@ object SvgExporter {
     }
 
     private fun polygonToSvg(
-        points: List<Offset>,
+        contours: List<List<Offset>>,
         color: String,
         strokeWidth: Float,
         fillAttr: String,
         dashAttr: String,
     ): String {
-        if (points.size < 2) return ""
-        val pts = points.joinToString(" ") { "${it.x},${it.y}" }
-        return if (points.size >= 3) {
-            """<polygon points="$pts" stroke="$color" stroke-width="$strokeWidth"$dashAttr $fillAttr/>"""
-        } else {
-            """<polyline points="$pts" stroke="$color" stroke-width="$strokeWidth"$dashAttr fill="none"/>"""
+        if (contours.isEmpty()) return ""
+        if (contours.size == 1) {
+            val points = contours.first()
+            if (points.size < 2) return ""
+            val pts = points.joinToString(" ") { "${it.x},${it.y}" }
+            return if (points.size >= 3) {
+                """<polygon points="$pts" stroke="$color" stroke-width="$strokeWidth"$dashAttr $fillAttr/>"""
+            } else {
+                """<polyline points="$pts" stroke="$color" stroke-width="$strokeWidth"$dashAttr fill="none"/>"""
+            }
         }
+        // Compound union outline: one path, even-odd so nested contours are
+        // holes. Contours with fewer than three vertices carry no area.
+        val closed = contours.filter { it.size >= 3 }
+        if (closed.isEmpty()) return ""
+        val data = closed.joinToString(" ") { contour ->
+            buildString {
+                append("M ")
+                append(contour.joinToString(" L ") { "${it.x},${it.y}" })
+                append(" Z")
+            }
+        }
+        return """<path d="$data" stroke="$color" stroke-width="$strokeWidth"$dashAttr fill-rule="evenodd" $fillAttr/>"""
     }
 
     private fun rectangleToSvg(
