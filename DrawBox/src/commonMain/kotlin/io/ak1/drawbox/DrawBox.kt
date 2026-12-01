@@ -83,12 +83,15 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.ak1.drawbox.domain.model.AlignmentGuide
 import io.ak1.drawbox.domain.model.AlignmentGuideOrientation
 import io.ak1.drawbox.domain.model.BackgroundPattern
@@ -112,6 +115,7 @@ import io.ak1.drawbox.domain.model.positions
 import io.ak1.drawbox.domain.model.controlPoint
 import io.ak1.drawbox.domain.model.distance
 import io.ak1.drawbox.domain.model.effectiveMode
+import io.ak1.drawbox.domain.model.elementWorldAabb
 import io.ak1.drawbox.domain.model.findElementById
 import io.ak1.drawbox.domain.model.flattenElements
 import io.ak1.drawbox.domain.model.framedTopLeft
@@ -126,6 +130,7 @@ import io.ak1.drawbox.domain.model.resolveTap
 import io.ak1.drawbox.domain.model.resizeBoundsForElement
 import io.ak1.drawbox.domain.model.rotateAround
 import io.ak1.drawbox.domain.model.rotatedAncestorSubtreeIds
+import io.ak1.drawbox.domain.model.rotationDegreesForDisplay
 import io.ak1.drawbox.domain.model.snapResizePointer
 import io.ak1.drawbox.domain.model.snapRotationDegrees
 import io.ak1.drawbox.domain.model.stepMoveSnap
@@ -376,6 +381,11 @@ fun DrawBox(
     val commandModifierDown = remember { mutableStateOf(false) }
     val lastPressWorld = remember { mutableStateOf<Offset?>(null) }
     val priorPressWorld = remember { mutableStateOf<Offset?>(null) }
+
+    // Live angle readout for an in-flight rotation drag: anchored at the
+    // top-left of the element's world bounding box at the gesture's start
+    // (including any rotation it already had). Null when no rotation is active.
+    var rotationReadout by remember { mutableStateOf<RotationReadout?>(null) }
 
     // Keyboard focus for the space-bar temp-pan. On platforms without hardware
     // keyboards (mobile) this is harmless dead weight.
@@ -824,7 +834,22 @@ fun DrawBox(
                                     }
                                     classified
                                 }
-                                is SelectionInteraction.Rotate,
+                                is SelectionInteraction.Rotate -> {
+                                    latestOnIntent(Intent.BeginTransform)
+                                    dragInProgress = true
+                                    // Pin the readout to the top-left corner of
+                                    // the AABB as it was when the drag started,
+                                    // so it stays put while the shape turns.
+                                    rotationReadout = s.elements
+                                        .elementWorldAabb(classified.elementId)
+                                        ?.let {
+                                            RotationReadout(
+                                                anchorWorld = it.topLeft,
+                                                degrees = classified.originalRotation,
+                                            )
+                                        }
+                                    classified
+                                }
                                 is SelectionInteraction.LineEndpoint,
                                 is SelectionInteraction.LineBend -> {
                                     latestOnIntent(Intent.BeginTransform)
@@ -912,6 +937,7 @@ fun DrawBox(
                     latestOnIntent(Intent.EndTransform)
                     interaction = null
                     dragInProgress = false
+                    rotationReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
@@ -952,6 +978,7 @@ fun DrawBox(
                     latestOnIntent(Intent.EndTransform)
                     interaction = null
                     dragInProgress = false
+                    rotationReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
@@ -1053,10 +1080,9 @@ fun DrawBox(
                                 // first, then continues 40°, 45°, …
                                 val snap = latestSnapRotationAlways ||
                                     commandModifierDown.value
-                                latestOnIntent(Intent.SetElementRotation(
-                                    i.elementId,
-                                    if (snap) snapRotationDegrees(raw) else raw,
-                                ))
+                                val rotation = if (snap) snapRotationDegrees(raw) else raw
+                                latestOnIntent(Intent.SetElementRotation(i.elementId, rotation))
+                                rotationReadout = rotationReadout?.copy(degrees = rotation)
                             }
                             is SelectionInteraction.LineEndpoint -> {
                                 val pointerLocal = s.elements.pointerInElementParentFrame(
@@ -1316,6 +1342,17 @@ fun DrawBox(
                         )
                     }
                 }
+            }
+
+            // Rotation angle readout, in screen space after the world
+            // transform so the chip stays a constant size at any zoom.
+            rotationReadout?.let { readout ->
+                drawRotationReadout(
+                    readout = readout,
+                    viewport = vp,
+                    textMeasurer = textMeasurer,
+                    accent = chromeMetrics.accent,
+                )
             }
 
             // Reclaim PathCache + ImageBitmapCache + TextLayoutCache entries
@@ -1726,6 +1763,56 @@ private class SelectionChromeMetrics(
     val strokeWidthPx: Float,
     val accent: Color,
 )
+
+/**
+ * State of the live rotation readout: where the gesture's starting bounding
+ * box sat in world space and the element's current absolute rotation.
+ */
+private data class RotationReadout(
+    val anchorWorld: Offset,
+    val degrees: Float,
+)
+
+private val RotationReadoutTextStyle = TextStyle(
+    color = Color.White,
+    fontSize = 18.sp,
+    fontWeight = FontWeight.Bold,
+)
+
+/**
+ * Draw the angle readout above the top-left corner of the rotation gesture's
+ * starting bounding box. White bold text with an accent-colored outline, so
+ * it stays legible over any drawing or background without a chip. Lives in
+ * screen space so its size is independent of the viewport zoom. Read-only: it
+ * only reflects the in-flight rotation.
+ */
+private fun DrawScope.drawRotationReadout(
+    readout: RotationReadout,
+    viewport: Viewport,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    accent: Color,
+) {
+    val layout = textMeasurer.measure(
+        text = "${rotationDegreesForDisplay(readout.degrees)}°",
+        style = RotationReadoutTextStyle,
+    )
+    val gap = 6.dp.toPx()
+    val strokeWidth = 3.dp.toPx()
+    val corner = viewport.worldToScreen(readout.anchorWorld)
+    val topLeft = Offset(corner.x, corner.y - gap - layout.size.height)
+    drawText(
+        textLayoutResult = layout,
+        color = accent,
+        topLeft = topLeft,
+        drawStyle = Stroke(width = strokeWidth, join = StrokeJoin.Round),
+    )
+    drawText(
+        textLayoutResult = layout,
+        color = Color.White,
+        topLeft = topLeft,
+    )
+}
+
 
 private fun DrawScope.drawSelectionChrome(
     state: State,

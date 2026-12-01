@@ -686,4 +686,15 @@ class GeometryTest {
         assertEquals(30f, snapRotationDegrees(31f, step = 15f))
         assertEquals(37.5f, snapRotationDegrees(38f, step = 2.5f))
     }
+
+    @Test
+    fun rotationDegreesForDisplayNormalizesAndRounds() {
+        assertEquals(0, rotationDegreesForDisplay(0f))
+        assertEquals(37, rotationDegreesForDisplay(37.4f))
+        assertEquals(38, rotationDegreesForDisplay(37.6f))
+        assertEquals(0, rotationDegreesForDisplay(359.6f))
+        assertEquals(350, rotationDegreesForDisplay(-10f))
+        assertEquals(5, rotationDegreesForDisplay(725f))
+        assertEquals(0, rotationDegreesForDisplay(Float.NaN))
+    }
 }

@@ -933,6 +933,16 @@ fun snapRotationDegrees(
     step: Float = ROTATION_SNAP_STEP_DEGREES,
 ): Float = round(degrees / step) * step
 
+/**
+ * Whole degrees in `0..359` for a rotation readout. Wraps negative and
+ * multi-turn angles; a value that rounds up to 360 displays as 0.
+ */
+fun rotationDegreesForDisplay(degrees: Float): Int {
+    if (!degrees.isFinite()) return 0
+    val rounded = round(degrees.mod(360f)).toInt()
+    return if (rounded == 360) 0 else rounded
+}
+
 // ---------- Geometry helpers ----------
 
 internal fun distance(a: Offset, b: Offset): Float {
