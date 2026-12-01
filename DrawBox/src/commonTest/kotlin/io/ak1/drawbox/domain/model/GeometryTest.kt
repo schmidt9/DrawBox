@@ -666,4 +666,24 @@ class GeometryTest {
             bounds,
         )
     }
+
+    @Test
+    fun snapRotationDegreesRoundsToNearestFiveDegreeStep() {
+        assertEquals(0f, snapRotationDegrees(0f))
+        assertEquals(0f, snapRotationDegrees(2.4f))
+        assertEquals(5f, snapRotationDegrees(2.6f))
+        assertEquals(35f, snapRotationDegrees(37f))
+        assertEquals(40f, snapRotationDegrees(38f))
+        assertEquals(45f, snapRotationDegrees(43f))
+        assertEquals(90f, snapRotationDegrees(90f))
+        assertEquals(-5f, snapRotationDegrees(-3.4f))
+        assertEquals(360f, snapRotationDegrees(359f))
+        assertEquals(365f, snapRotationDegrees(362.6f))
+    }
+
+    @Test
+    fun snapRotationDegreesSupportsCustomStep() {
+        assertEquals(30f, snapRotationDegrees(31f, step = 15f))
+        assertEquals(37.5f, snapRotationDegrees(38f, step = 2.5f))
+    }
 }

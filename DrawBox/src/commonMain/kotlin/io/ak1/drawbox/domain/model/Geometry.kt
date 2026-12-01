@@ -8,6 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -917,6 +918,20 @@ fun angleFromCenter(center: Offset, pointer: Offset): Float {
     val rad = atan2(pointer.y - center.y, pointer.x - center.x)
     return rad * (180f / PI.toFloat())
 }
+
+/** Rotation step (degrees) used while rotation snapping is active. */
+const val ROTATION_SNAP_STEP_DEGREES: Float = 5f
+
+/**
+ * Round [degrees] to the nearest multiple of [step], so rotation proceeds in
+ * equal increments and lands on exact angles such as 45° and 90°. An angle
+ * already between steps snaps to the nearest one first (e.g. 37° → 35°), then
+ * continues 40°, 45°, …
+ */
+fun snapRotationDegrees(
+    degrees: Float,
+    step: Float = ROTATION_SNAP_STEP_DEGREES,
+): Float = round(degrees / step) * step
 
 // ---------- Geometry helpers ----------
 

@@ -127,6 +127,7 @@ import io.ak1.drawbox.domain.model.resizeBoundsForElement
 import io.ak1.drawbox.domain.model.rotateAround
 import io.ak1.drawbox.domain.model.rotatedAncestorSubtreeIds
 import io.ak1.drawbox.domain.model.snapResizePointer
+import io.ak1.drawbox.domain.model.snapRotationDegrees
 import io.ak1.drawbox.domain.model.stepMoveSnap
 import io.ak1.drawbox.domain.model.subtreeIds
 import io.ak1.drawbox.domain.model.topLevelAncestorId
@@ -235,6 +236,13 @@ fun DrawBox(
      * grow or shrink the gap between an element and its selection box.
      */
     selectionStyle: SelectionChromeStyle = SelectionChromeStyle.Default,
+    /**
+     * When true, rotation always snaps to equal [ROTATION_SNAP_STEP_DEGREES]
+     * steps. When false (default), snapping is active only while Ctrl (Cmd on
+     * macOS) is held. Hosts expose this as a setting for touch platforms,
+     * which have no modifier key.
+     */
+    snapRotationAlways: Boolean = false,
 ) {
     // finalizedLayer: cached display list of "static" elements (everything not
     // currently being mutated). Re-recorded only when the static set OR the
@@ -355,15 +363,17 @@ fun DrawBox(
     val latestState by rememberUpdatedState(state)
     val latestOnIntent by rememberUpdatedState(onIntent)
     val latestHiddenIds by rememberUpdatedState(hiddenElementIds)
+    val latestSnapRotationAlways by rememberUpdatedState(snapRotationAlways)
 
-    // Ctrl (Cmd on macOS) held at the most recent pointer press. detectTapGestures
-    // doesn't expose keyboard modifiers, so the press observer below records them
-    // for the tap handler; taps with the modifier toggle selection membership
-    // instead of replacing the selection. Also remembers the press points so a
-    // quick second Ctrl-click on another shape can be replayed as two toggles
+    // Ctrl (Cmd on macOS) as reported by the latest pointer event. The pointer
+    // observer below records it because detectTapGestures doesn't expose
+    // keyboard modifiers: taps with the modifier toggle selection membership
+    // instead of replacing the selection, and rotations with it snap to
+    // [ROTATION_SNAP_STEP_DEGREES]. Also remembers the press points so a quick
+    // second Ctrl-click on another shape can be replayed as two toggles
     // (detectTapGestures reports that pair as a double tap and drops the first
     // tap).
-    val additiveSelectionPressed = remember { mutableStateOf(false) }
+    val commandModifierDown = remember { mutableStateOf(false) }
     val lastPressWorld = remember { mutableStateOf<Offset?>(null) }
     val priorPressWorld = remember { mutableStateOf<Offset?>(null) }
 
@@ -471,10 +481,13 @@ fun DrawBox(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        // Track the command modifier on every event, not only
+                        // presses, so starting to hold Ctrl/Cmd mid-drag takes
+                        // effect on the next move.
+                        val mods = event.keyboardModifiers
+                        commandModifierDown.value =
+                            mods.isCtrlPressed || mods.isMetaPressed
                         if (event.type == PointerEventType.Press) {
-                            val mods = event.keyboardModifiers
-                            additiveSelectionPressed.value =
-                                mods.isCtrlPressed || mods.isMetaPressed
                             event.changes.firstOrNull()?.let { change ->
                                 priorPressWorld.value = lastPressWorld.value
                                 lastPressWorld.value =
@@ -657,7 +670,7 @@ fun DrawBox(
                         if (s.effectiveMode == Mode.SELECT) {
                             val world = s.viewport.screenToWorld(screenPos)
                             val tol = pickTolerancePx / s.viewport.scale
-                            if (additiveSelectionPressed.value) {
+                            if (commandModifierDown.value) {
                                 // Two quick Ctrl/Cmd-clicks: detectTapGestures
                                 // swallows the first tap, so replay both as
                                 // additive toggles instead of entering a group.
@@ -676,7 +689,7 @@ fun DrawBox(
                         val tol = pickTolerancePx / s.viewport.scale
                         when (s.effectiveMode) {
                             Mode.SELECT -> latestOnIntent(
-                                if (additiveSelectionPressed.value) {
+                                if (commandModifierDown.value) {
                                     Intent.ToggleSelectAt(world, tol)
                                 } else {
                                     Intent.SelectAt(world, tol)
@@ -1032,9 +1045,17 @@ fun DrawBox(
                                     i.elementId, world,
                                 )
                                 val current = angleFromCenter(i.center, pointerLocal)
-                                val delta = current - i.initialAngle
+                                val raw = i.originalRotation + (current - i.initialAngle)
+                                // Snapping is always on when the host enables
+                                // it (touch platforms); otherwise Ctrl/Cmd
+                                // enables it for the gesture. An off-step
+                                // start (e.g. 37°) rounds to the nearest step
+                                // first, then continues 40°, 45°, …
+                                val snap = latestSnapRotationAlways ||
+                                    commandModifierDown.value
                                 latestOnIntent(Intent.SetElementRotation(
-                                    i.elementId, i.originalRotation + delta,
+                                    i.elementId,
+                                    if (snap) snapRotationDegrees(raw) else raw,
                                 ))
                             }
                             is SelectionInteraction.LineEndpoint -> {
