@@ -356,6 +356,17 @@ fun DrawBox(
     val latestOnIntent by rememberUpdatedState(onIntent)
     val latestHiddenIds by rememberUpdatedState(hiddenElementIds)
 
+    // Ctrl (Cmd on macOS) held at the most recent pointer press. detectTapGestures
+    // doesn't expose keyboard modifiers, so the press observer below records them
+    // for the tap handler; taps with the modifier toggle selection membership
+    // instead of replacing the selection. Also remembers the press points so a
+    // quick second Ctrl-click on another shape can be replayed as two toggles
+    // (detectTapGestures reports that pair as a double tap and drops the first
+    // tap).
+    val additiveSelectionPressed = remember { mutableStateOf(false) }
+    val lastPressWorld = remember { mutableStateOf<Offset?>(null) }
+    val priorPressWorld = remember { mutableStateOf<Offset?>(null) }
+
     // Keyboard focus for the space-bar temp-pan. On platforms without hardware
     // keyboards (mobile) this is harmless dead weight.
     val focusRequester = remember { FocusRequester() }
@@ -461,6 +472,14 @@ fun DrawBox(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.type == PointerEventType.Press) {
+                            val mods = event.keyboardModifiers
+                            additiveSelectionPressed.value =
+                                mods.isCtrlPressed || mods.isMetaPressed
+                            event.changes.firstOrNull()?.let { change ->
+                                priorPressWorld.value = lastPressWorld.value
+                                lastPressWorld.value =
+                                    latestState.viewport.screenToWorld(change.position)
+                            }
                             runCatching { focusRequester.requestFocus() }
                         }
                     }
@@ -638,7 +657,17 @@ fun DrawBox(
                         if (s.effectiveMode == Mode.SELECT) {
                             val world = s.viewport.screenToWorld(screenPos)
                             val tol = pickTolerancePx / s.viewport.scale
-                            latestOnIntent(Intent.DoubleTapAt(world, tol))
+                            if (additiveSelectionPressed.value) {
+                                // Two quick Ctrl/Cmd-clicks: detectTapGestures
+                                // swallows the first tap, so replay both as
+                                // additive toggles instead of entering a group.
+                                priorPressWorld.value?.let {
+                                    latestOnIntent(Intent.ToggleSelectAt(it, tol))
+                                }
+                                latestOnIntent(Intent.ToggleSelectAt(world, tol))
+                            } else {
+                                latestOnIntent(Intent.DoubleTapAt(world, tol))
+                            }
                         }
                     },
                     onTap = { screenPos ->
@@ -646,7 +675,13 @@ fun DrawBox(
                         val world = s.viewport.screenToWorld(screenPos)
                         val tol = pickTolerancePx / s.viewport.scale
                         when (s.effectiveMode) {
-                            Mode.SELECT -> latestOnIntent(Intent.SelectAt(world, tol))
+                            Mode.SELECT -> latestOnIntent(
+                                if (additiveSelectionPressed.value) {
+                                    Intent.ToggleSelectAt(world, tol)
+                                } else {
+                                    Intent.SelectAt(world, tol)
+                                },
+                            )
                             Mode.PEN -> {
                                 latestOnIntent(Intent.InsertNewPath(world))
                                 latestOnIntent(Intent.UpdateLatestPath(world))

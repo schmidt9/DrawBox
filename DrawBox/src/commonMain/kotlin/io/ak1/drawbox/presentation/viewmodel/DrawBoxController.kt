@@ -404,6 +404,13 @@ class DrawBoxController(
     fun selectAt(offset: Offset, tolerance: Float = 8f) =
         onIntent(Intent.SelectAt(offset, tolerance))
 
+    /**
+     * Add the topmost element at the given canvas offset to the selection, or
+     * remove it when it is already selected (Ctrl-click / Cmd-click).
+     */
+    fun toggleSelectAt(offset: Offset, tolerance: Float = 8f) =
+        onIntent(Intent.ToggleSelectAt(offset, tolerance))
+
     /** Clear the current selection. */
     fun clearSelection() = onIntent(Intent.ClearSelection)
 

@@ -48,6 +48,59 @@ class SelectionReducerTest {
     }
 
     @Test
+    fun toggleSelectAtAddsHitToSelectionInOrder() {
+        val a = rect("a", 0f, 0f, 100f, 100f)
+        val b = rect("b", 200f, 0f, 300f, 100f)
+        val state = State(elements = listOf(a, b), mode = Mode.SELECT, selectedIds = setOf("a"))
+        val out = reducer.reduce(state, Intent.ToggleSelectAt(Offset(250f, 50f)))
+        assertEquals(setOf("a", "b"), out.selectedIds)
+        assertEquals(listOf("a", "b"), out.selectionOrder)
+        // Selection changes are never undoable.
+        assertTrue(out.history.isEmpty())
+    }
+
+    @Test
+    fun toggleSelectAtRemovesAlreadySelectedHit() {
+        val a = rect("a", 0f, 0f, 100f, 100f)
+        val b = rect("b", 200f, 0f, 300f, 100f)
+        val state = State(
+            elements = listOf(a, b),
+            mode = Mode.SELECT,
+            selectedIds = setOf("a", "b"),
+            selectionOrder = listOf("a", "b"),
+        )
+        val out = reducer.reduce(state, Intent.ToggleSelectAt(Offset(250f, 50f)))
+        assertEquals(setOf("a"), out.selectedIds)
+        assertEquals(listOf("a"), out.selectionOrder)
+    }
+
+    @Test
+    fun toggleSelectAtMissClearsSelection() {
+        val a = rect("a", 0f, 0f, 100f, 100f)
+        val state = State(elements = listOf(a), mode = Mode.SELECT, selectedIds = setOf("a"))
+        val out = reducer.reduce(state, Intent.ToggleSelectAt(Offset(500f, 500f)))
+        assertTrue(out.selectedIds.isEmpty())
+    }
+
+    @Test
+    fun toggleSelectAtTogglesChildrenOfEnteredGroup() {
+        val a = rect("a", 0f, 0f, 100f, 100f, z = 0)
+        val b = rect("b", 200f, 0f, 300f, 100f, z = 1)
+        val group = Element.Group(id = "g", children = listOf(a, b))
+        val state = State(
+            elements = listOf(group),
+            mode = Mode.SELECT,
+            selectedIds = setOf("a"),
+            selectionOrder = listOf("a"),
+            groupPath = listOf("g"),
+        )
+        val out = reducer.reduce(state, Intent.ToggleSelectAt(Offset(250f, 50f)))
+        assertEquals(setOf("a", "b"), out.selectedIds)
+        assertEquals(listOf("a", "b"), out.selectionOrder)
+        assertEquals(listOf("g"), out.groupPath)
+    }
+
+    @Test
     fun moveSelectedTranslatesOnlySelected() {
         val a = rect("a", 0f, 0f, 100f, 100f)
         val b = rect("b", 200f, 0f, 300f, 100f)

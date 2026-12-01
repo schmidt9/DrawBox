@@ -358,6 +358,15 @@ sealed class Intent {
     data class SelectAt(val offset: Offset, val tolerance: Float = 8f) : Intent()
 
     /**
+     * Additively select the topmost element at [offset] (Ctrl-click on
+     * Windows/Linux, Cmd-click on macOS). A hit that is already selected is
+     * removed from the selection; any other hit is added to it. A miss clears
+     * the selection, matching [SelectAt]. Not undoable — selection changes
+     * only.
+     */
+    data class ToggleSelectAt(val offset: Offset, val tolerance: Float = 8f) : Intent()
+
+    /**
      * Request in-place text editing at [offset] (dispatched on a double-tap in
      * [Mode.SELECT]; hosts also use it to switch editors when the user taps
      * another text while one is being edited). Selects the topmost

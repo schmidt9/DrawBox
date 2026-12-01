@@ -377,6 +377,47 @@ class Reducer(
                 )
             }
         }
+        is Intent.ToggleSelectAt -> {
+            val resolution = state.hittableElements().resolveTap(
+                state.groupPath,
+                intent.offset,
+                intent.tolerance,
+            )
+            val target = resolution.target
+            when {
+                target == null -> state.copy(
+                    selectedIds = emptySet(),
+                    selectionOrder = emptyList(),
+                    groupPath = emptyList(),
+                )
+                // The hit lives outside the entered group: collapse to it at
+                // the top level, exactly like a plain click. (A top-level hit
+                // with no group entered is toggled normally.)
+                state.groupPath.isNotEmpty() && !resolution.insideEnteredScope -> state.copy(
+                    selectedIds = setOf(target.id),
+                    selectionOrder = listOf(target.id),
+                    groupPath = emptyList(),
+                )
+                else -> {
+                    // Selection order may lag selectedIds (it is advisory), so
+                    // rebuild it from the still-selected ids before toggling.
+                    val known = state.selectionOrder.filter { it in state.selectedIds }
+                    val missing = state.selectedIds - known.toSet()
+                    val base = known + orderedSelectionIds(state.elements, missing)
+                    if (target.id in state.selectedIds) {
+                        state.copy(
+                            selectedIds = state.selectedIds - target.id,
+                            selectionOrder = base.filter { it != target.id },
+                        )
+                    } else {
+                        state.copy(
+                            selectedIds = state.selectedIds + target.id,
+                            selectionOrder = base.filter { it != target.id } + target.id,
+                        )
+                    }
+                }
+            }
+        }
         is Intent.DoubleTapAt -> {
             val path = state.elements.sanitizeGroupPathForExcludedIds(
                 state.elements.sanitizeGroupPath(state.groupPath),
