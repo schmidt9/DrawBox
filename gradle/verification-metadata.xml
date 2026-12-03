@@ -5,6 +5,7 @@
       <verify-signatures>false</verify-signatures>
       <trusted-artifacts>
          <trust file=".*-sources\.jar" regex="true" reason="IDE source downloads are documentation only; all executable and build artifacts remain checksum-verified."/>
+         <trust file=".*-javadoc\.jar" regex="true" reason="IDE documentation downloads are documentation only; all executable and build artifacts remain checksum-verified."/>
          <trust file="gradle-.*-src\.zip" regex="true" reason="Gradle distribution sources are documentation only; the distribution itself is pinned by the wrapper checksum."/>
       </trusted-artifacts>
    </configuration>
