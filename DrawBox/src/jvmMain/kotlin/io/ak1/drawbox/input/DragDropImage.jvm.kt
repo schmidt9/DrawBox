@@ -11,10 +11,10 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import io.ak1.drawbox.decodeImageBitmap
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
-import javax.imageio.ImageIO
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -62,9 +62,11 @@ actual fun Modifier.imageDragAndDropTarget(
 }
 
 /**
- * Read the file's bytes and decode its intrinsic dimensions. Returns null
- * when the file isn't an image ImageIO can read — the user dragging a PDF
- * or a folder onto the canvas shouldn't crash, just skip.
+ * Read the file's bytes and decode its intrinsic dimensions with the SDK's
+ * own decoder, so drops accept exactly the formats the renderer can draw
+ * (Skia handles WebP, which [javax.imageio.ImageIO] cannot). Returns null
+ * when the file isn't a decodable image — the user dragging a PDF or a
+ * folder onto the canvas shouldn't crash, just skip.
  */
 private fun File.toDroppedImage(dropPos: Offset): DroppedImage? {
     val bytes = try {
@@ -72,12 +74,7 @@ private fun File.toDroppedImage(dropPos: Offset): DroppedImage? {
     } catch (e: Throwable) {
         return null
     }
-    val size: Size = try {
-        val decoded = ImageIO.read(this)
-        if (decoded != null) Size(decoded.width.toFloat(), decoded.height.toFloat())
-        else return null  // Not an image format ImageIO knows about.
-    } catch (e: Throwable) {
-        return null
-    }
+    val decoded = decodeImageBitmap(bytes) ?: return null
+    val size = Size(decoded.width.toFloat(), decoded.height.toFloat())
     return DroppedImage(bytes = bytes, intrinsicSize = size, dropPositionScreen = dropPos)
 }

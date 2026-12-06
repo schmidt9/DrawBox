@@ -24,8 +24,8 @@ import androidx.compose.ui.geometry.Size
  * Per-platform behavior:
  * - **JVM (Desktop)**: Hooks `Modifier.dragAndDropTarget` and reads
  *   `event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor)`.
- *   Image MIME sniffing via [io.ak1.drawbox.decodeImageBitmap] isn't run —
- *   we just attempt `ImageIO.read` and skip files that can't be decoded.
+ *   Each file is probed with the SDK's own decoder and skipped when its
+ *   bytes can't be decoded as an image.
  * - **Web (WasmJS / JS)**: Out of scope for this PR. The Compose
  *   Multiplatform drag-drop API doesn't surface a stable web payload
  *   yet; tracked separately.
