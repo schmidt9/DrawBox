@@ -84,10 +84,10 @@ class TextRunSerializationTest {
     }
 
     @Test
-    fun versionIsFour() {
+    fun versionIsFive() {
         val json = PagesDrawingSerializer.serialize(page(text()))
 
-        assertTrue(json.contains("\"version\": 4"), json)
+        assertTrue(json.contains("\"version\": 5"), json)
     }
 
     @Test
@@ -132,7 +132,7 @@ class TextRunSerializationTest {
     fun malformedRunsAreSanitizedOnLoad() {
         val json = """
             {
-              "version": 4,
+              "version": 5,
               "activePageId": "p1",
               "pages": [
                 {

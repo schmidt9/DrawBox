@@ -9,6 +9,26 @@ import androidx.compose.ui.graphics.Color
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Host-supplied storage for image bytes when documents are serialized with
+ * external image resources instead of inline Base64.
+ *
+ * [refFor] must be deterministic for the same bytes: the reference participates
+ * in the serialized document and is used for change detection. [bytesFor]
+ * resolves a reference produced by [refFor] (or stored in a document).
+ */
+interface ImageResourceCodec {
+    fun refFor(bytes: ByteArray): String
+    fun bytesFor(ref: String): ByteArray
+}
+
+/** Thrown when a document references image bytes the supplied codec cannot resolve. */
+class ImageResourceMissingException(val ref: String) :
+    IllegalArgumentException("Image resource \"$ref\" is missing.")
 
 fun Color.toHexString(): String {
     val r = (red * 255).toInt().toString(16).padStart(2, '0')
@@ -247,10 +267,17 @@ data class ElementDto(
     val strokeEnabled: Boolean? = null,
     /**
      * Raw encoded image payload, base64-encoded. Only set for Image
-     * elements. Inline (rather than external reference) so the JSON file
-     * round-trips as a single artifact.
+     * elements when no [ImageResourceCodec] is supplied. Used by the
+     * single-page [DrawingSerializer]; resource-backed page documents store
+     * [imageRef] instead.
      */
     val imageData: String? = null,
+    /**
+     * External image resource reference for Image elements. Only set when
+     * serializing with an [ImageResourceCodec]; mutually exclusive with
+     * [imageData].
+     */
+    val imageRef: String? = null,
     /** Source image's intrinsic pixel width. Only set for Image elements. */
     val intrinsicWidth: Float? = null,
     /** Source image's intrinsic pixel height. Only set for Image elements. */
@@ -309,7 +336,7 @@ data class ElementDto(
     val layerId: String? = null,
 )
 
-fun Element.toDto(): ElementDto = when (this) {
+fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (this) {
     is Element.Path -> ElementDto(
         id = id,
         type = "Path",
@@ -338,7 +365,8 @@ fun Element.toDto(): ElementDto = when (this) {
         rotation = rotation.takeIf { it != 0f },
         createdAt = createdAt.takeIf { it != 0L },
         modifiedAt = modifiedAt.takeIf { it != 0L },
-        imageData = Base64.encode(bytes),
+        imageData = if (imageCodec == null) Base64.encode(bytes) else null,
+        imageRef = imageCodec?.refFor(bytes),
         intrinsicWidth = intrinsicSize.width,
         intrinsicHeight = intrinsicSize.height,
         opacity = opacity.takeIf { it != 1f },
@@ -428,13 +456,13 @@ fun Element.toDto(): ElementDto = when (this) {
         rotation = rotation.takeIf { it != 0f },
         createdAt = createdAt.takeIf { it != 0L },
         modifiedAt = modifiedAt.takeIf { it != 0L },
-        children = children.map { it.toDto() },
+        children = children.map { it.toDto(imageCodec) },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
     )
 }
 
-fun ElementDto.toElement(): Element = when (type) {
+fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when (type) {
     "Path" -> Element.Path(
         id = id,
         // Prefer the new `samples` wire format; fall back to the legacy
@@ -455,7 +483,12 @@ fun ElementDto.toElement(): Element = when (type) {
     )
     "Image" -> Element.Image(
         id = id,
-        bytes = imageData?.let { Base64.decode(it) } ?: ByteArray(0),
+        bytes = when {
+            imageRef != null -> imageCodec?.bytesFor(imageRef)
+                ?: throw ImageResourceMissingException(imageRef)
+            imageData != null -> Base64.decode(imageData)
+            else -> ByteArray(0)
+        },
         intrinsicSize = Size(
             intrinsicWidth ?: 0f,
             intrinsicHeight ?: 0f,
@@ -581,7 +614,7 @@ fun ElementDto.toElement(): Element = when (type) {
         rotation = rotation ?: 0f,
         createdAt = createdAt ?: 0L,
         modifiedAt = modifiedAt ?: createdAt ?: 0L,
-        children = children.orEmpty().map { it.toElement() },
+        children = children.orEmpty().map { it.toElement(imageCodec) },
         name = name ?: "",
         layerId = layerId,
     )
@@ -608,15 +641,15 @@ data class DrawingExportDto(
     val layers: List<Layer> = emptyList(),
 )
 
-fun PayLoad.toDto(): DrawingExportDto = DrawingExportDto(
+fun PayLoad.toDto(imageCodec: ImageResourceCodec? = null): DrawingExportDto = DrawingExportDto(
     bgColor = bgColor.toHexString(),
-    elements = elements.map { it.toDto() },
+    elements = elements.map { it.toDto(imageCodec) },
     layers = layers,
 )
 
-fun DrawingExportDto.toPayLoad(): PayLoad = PayLoad(
+fun DrawingExportDto.toPayLoad(imageCodec: ImageResourceCodec? = null): PayLoad = PayLoad(
     bgColor = bgColor.toColor(),
-    elements = elements.map { it.toElement() }
+    elements = elements.map { it.toElement(imageCodec) }
         .withNormalizedNames()
         .sanitizeLayerIds(layers),
     layers = layers,
@@ -652,6 +685,8 @@ data class SerializableElement(
     val samples: List<String>? = null,
     val strokeEnabled: Boolean? = null,
     val imageData: String? = null,
+    /** External image resource reference; see [ElementDto.imageRef]. */
+    val imageRef: String? = null,
     val intrinsicWidth: Float? = null,
     val intrinsicHeight: Float? = null,
     val opacity: Float? = null,
@@ -737,6 +772,7 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     samples = samples,
     strokeEnabled = strokeEnabled,
     imageData = imageData,
+    imageRef = imageRef,
     intrinsicWidth = intrinsicWidth,
     intrinsicHeight = intrinsicHeight,
     opacity = opacity,
@@ -782,6 +818,7 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     samples = samples,
     strokeEnabled = strokeEnabled,
     imageData = imageData,
+    imageRef = imageRef,
     intrinsicWidth = intrinsicWidth,
     intrinsicHeight = intrinsicHeight,
     opacity = opacity,
@@ -888,21 +925,25 @@ data class SerializablePagesDrawing(
     val pages: List<SerializablePage>,
 )
 
-private fun PagePayLoad.toSerializablePage(): SerializablePage = SerializablePage(
+private fun PagePayLoad.toSerializablePage(
+    imageCodec: ImageResourceCodec?,
+): SerializablePage = SerializablePage(
     id = id,
     name = name,
     bgColor = bgColor.toHexString(),
-    elements = elements.map { it.toDto().toSerializableElement() },
+    elements = elements.map { it.toDto(imageCodec).toSerializableElement() },
     layers = layers.map { it.toSerializableLayer() },
 )
 
-private fun SerializablePage.toPagePayLoad(): PagePayLoad {
+private fun SerializablePage.toPagePayLoad(
+    imageCodec: ImageResourceCodec?,
+): PagePayLoad {
     val layers = layers.orEmpty().map { it.toLayer() }
     return PagePayLoad(
         id = id,
         name = name,
         bgColor = bgColor.toColor(),
-        elements = elements.map { it.toElementDto().toElement() }
+        elements = elements.map { it.toElementDto().toElement(imageCodec) }
             .withNormalizedNames()
             .sanitizeLayerIds(layers),
         layers = layers,
@@ -917,13 +958,12 @@ private fun SerializablePage.toPagePayLoad(): PagePayLoad {
  */
 object PagesDrawingSerializer {
     /**
-     * Current document format version written as `version`. v4 adds optional
-     * text fields (`italic`, `runs`, `lineHeightMultiplier` and the
-     * `textFrame*` vertical-alignment fields); older documents load unchanged
-     * (uniform, unframed text) and older readers ignore the new fields (and
-     * drop them if they re-save).
+     * Current document format version written as `version`. v5 adds external
+     * image references (`imageRef`) for resource-backed projects; the
+     * single-page [DrawingSerializer] keeps inline Base64. v4 documents used
+     * inline `imageData` for every image.
      */
-    const val FORMAT_VERSION: Int = 4
+    const val FORMAT_VERSION: Int = 5
 
     private val json = Json {
         prettyPrint = true
@@ -932,23 +972,35 @@ object PagesDrawingSerializer {
         ignoreUnknownKeys = true
     }
 
-    fun serialize(payLoad: PagesPayLoad): String {
+    fun serialize(
+        payLoad: PagesPayLoad,
+        imageCodec: ImageResourceCodec? = null,
+    ): String {
         val drawing = SerializablePagesDrawing(
             version = FORMAT_VERSION,
             activePageId = payLoad.activePageId,
-            pages = payLoad.pages.map { it.toSerializablePage() },
+            pages = payLoad.pages.map { it.toSerializablePage(imageCodec) },
         )
         return json.encodeToString(SerializablePagesDrawing.serializer(), drawing)
     }
 
-    fun deserialize(jsonString: String): PagesPayLoad {
+    fun deserialize(
+        jsonString: String,
+        imageCodec: ImageResourceCodec? = null,
+    ): PagesPayLoad {
         val drawing = json.decodeFromString(
             SerializablePagesDrawing.serializer(),
             jsonString,
         )
         return PagesPayLoad(
             activePageId = drawing.activePageId,
-            pages = drawing.pages.map { it.toPagePayLoad() },
+            pages = drawing.pages.map { it.toPagePayLoad(imageCodec) },
         )
     }
+
+    /** Reads only the top-level `version` field; null when the JSON is invalid. */
+    fun readVersion(jsonString: String): Int? = runCatching {
+        json.parseToJsonElement(jsonString).jsonObject["version"]
+            ?.jsonPrimitive?.intOrNull
+    }.getOrNull()
 }
