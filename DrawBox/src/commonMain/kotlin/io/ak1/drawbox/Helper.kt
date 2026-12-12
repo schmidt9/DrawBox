@@ -20,6 +20,7 @@ import io.ak1.drawbox.text.toComposeTextStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
 
 fun createPath(points: List<Offset>) = Path().apply {
@@ -287,6 +288,47 @@ private val WorldTextDensity = Density(density = 1f, fontScale = 1f)
  * Entries survive recompositions via `remember`; stale entries are
  * reclaimed by [retainOnly] when the live element set shrinks.
  */
+/**
+ * Extra layout pixels allowed beyond the element's wrap box.
+ *
+ * Imported drawings were laid out in Visio's Calibri; the app substitutes the
+ * platform sans, whose bold face is a little wider. Visio sets label boxes very
+ * tightly (a "ЮВ" cardinal can be 43.19 px wide while the substituted bold
+ * glyphs need 44.20 px), so wrapping on the exact box splits single words.
+ * The slack is visual only: [Element.Text.wrapWidth], serialization and exports
+ * keep the source width.
+ */
+private const val WRAP_SLACK_PX: Int = 3
+
+/**
+ * Whole layout pixels available for a world-space wrap width. Round **up**:
+ * layout constraints are integers, and truncating a fractional wrap box can
+ * make text that fits its world width wrap onto another line. Add
+ * [WRAP_SLACK_PX] for font-substitution differences.
+ */
+internal fun textLayoutWidth(wrapWidth: Float): Int {
+    if (wrapWidth <= 0f) return 1
+    return ceil(wrapWidth).toInt() + WRAP_SLACK_PX
+}
+
+/**
+ * Largest relative overflow a single word may take just to avoid a mid-word
+ * break. Visible labels sit a few percent over their box after font
+ * substitution; anything further is a genuinely overlong word that the source
+ * layout would have broken too.
+ */
+private const val SINGLE_WORD_OVERFLOW_FRACTION = 0.25f
+
+/**
+ * Layout width that keeps a single word on one line, or null when the word is
+ * so much wider than the box that wrapping is correct.
+ */
+internal fun singleWordLayoutWidth(layoutWidth: Int, intrinsicWidth: Int): Int? {
+    if (intrinsicWidth <= layoutWidth) return null
+    val maxWidth = layoutWidth + (layoutWidth * SINGLE_WORD_OVERFLOW_FRACTION).toInt()
+    return intrinsicWidth.takeIf { it <= maxWidth }
+}
+
 internal class TextLayoutCache {
     private data class Key(
         val text: String,
@@ -340,19 +382,38 @@ internal class TextLayoutCache {
         // Pin both constraints to the wrap box. Measuring with maxWidth only
         // returns the intrinsic line width, which makes TextAlign.CENTER/RIGHT
         // a no-op for text shorter than its box (Visio labels, for example).
-        val layoutWidth = wrapWidth.toInt().coerceAtLeast(1)
-        val layout = measurer.measure(
-            text = buildAnnotatedText(text, runs, base),
+        val layoutWidth = textLayoutWidth(wrapWidth)
+        val annotated = buildAnnotatedText(text, runs, base)
+        fun layoutAt(width: Int): TextLayoutResult = measurer.measure(
+            text = annotated,
             style = style,
             constraints = Constraints(
-                minWidth = layoutWidth,
-                maxWidth = layoutWidth,
+                minWidth = width,
+                maxWidth = width,
             ),
             softWrap = true,
             // `fontSize.sp` under this density = `fontSize` layout pixels, i.e.
             // world units (see [WorldTextDensity]).
             density = WorldTextDensity,
         )
+        var layout = layoutAt(layoutWidth)
+        // Visio never breaks a single word: a label that only exceeds its box
+        // because the substituted font is wider must stay on one line. Measure
+        // its intrinsic width only for such near-boundary cases.
+        if (layout.lineCount > 1 && text.isNotEmpty() && text.none { it.isWhitespace() }) {
+            val intrinsicWidth = ceil(
+                measurer.measure(
+                    text = annotated,
+                    style = style,
+                    constraints = Constraints(),
+                    softWrap = false,
+                    density = WorldTextDensity,
+                ).size.width.toFloat(),
+            ).toInt()
+            singleWordLayoutWidth(layoutWidth, intrinsicWidth)?.let { width ->
+                layout = layoutAt(width)
+            }
+        }
         byId[id] = Entry(key, layout)
         return layout
     }
