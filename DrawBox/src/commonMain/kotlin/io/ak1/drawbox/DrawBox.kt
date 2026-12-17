@@ -140,9 +140,11 @@ import io.ak1.drawbox.domain.model.visualAabb
 import io.ak1.drawbox.domain.model.withBounds
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -248,6 +250,12 @@ fun DrawBox(
      * which have no modifier key.
      */
     snapRotationAlways: Boolean = false,
+    /**
+     * One-letter width/height labels shown in the live resize readout, so the
+     * host can localize them (defaults are the English `w` / `h`).
+     */
+    resizeWidthLabel: String = "w",
+    resizeHeightLabel: String = "h",
 ) {
     // finalizedLayer: cached display list of "static" elements (everything not
     // currently being mutated). Re-recorded only when the static set OR the
@@ -386,6 +394,10 @@ fun DrawBox(
     // top-left of the element's world bounding box at the gesture's start
     // (including any rotation it already had). Null when no rotation is active.
     var rotationReadout by remember { mutableStateOf<RotationReadout?>(null) }
+    // Live dimension readout for an in-flight resize drag: same callout style
+    // and anchor convention as the rotation readout. Edge handles show the one
+    // dimension they change; corner handles show both on one line.
+    var resizeReadout by remember { mutableStateOf<ResizeReadout?>(null) }
 
     // Keyboard focus for the space-bar temp-pan. On platforms without hardware
     // keyboards (mobile) this is harmless dead weight.
@@ -832,6 +844,17 @@ fun DrawBox(
                                             movingIds = ids,
                                         )
                                     }
+                                    val originalBounds = classified.originalElement.bounds()
+                                    resizeReadout = s.elements
+                                        .elementWorldAabb(classified.elementId)
+                                        ?.let {
+                                            ResizeReadout(
+                                                anchorWorld = it.topLeft,
+                                                handle = classified.handle,
+                                                width = originalBounds.width,
+                                                height = originalBounds.height,
+                                            )
+                                        }
                                     classified
                                 }
                                 is SelectionInteraction.Rotate -> {
@@ -938,6 +961,7 @@ fun DrawBox(
                     interaction = null
                     dragInProgress = false
                     rotationReadout = null
+                    resizeReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
@@ -979,6 +1003,7 @@ fun DrawBox(
                     interaction = null
                     dragInProgress = false
                     rotationReadout = null
+                    resizeReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
@@ -1066,6 +1091,10 @@ fun DrawBox(
                                     i.originalElement, i.handle, snappedPointer,
                                 )
                                 latestOnIntent(Intent.SetElementBounds(i.elementId, newBounds))
+                                resizeReadout = resizeReadout?.copy(
+                                    width = newBounds.width,
+                                    height = newBounds.height,
+                                )
                             }
                             is SelectionInteraction.Rotate -> {
                                 val pointerLocal = s.elements.pointerInElementParentFrame(
@@ -1352,6 +1381,17 @@ fun DrawBox(
                     viewport = vp,
                     textMeasurer = textMeasurer,
                     accent = chromeMetrics.accent,
+                )
+            }
+            // Live resize dimension readout, same callout style/anchor.
+            resizeReadout?.let { readout ->
+                drawResizeReadout(
+                    readout = readout,
+                    viewport = vp,
+                    textMeasurer = textMeasurer,
+                    accent = chromeMetrics.accent,
+                    widthLabel = resizeWidthLabel,
+                    heightLabel = resizeHeightLabel,
                 )
             }
 
@@ -1773,7 +1813,18 @@ private data class RotationReadout(
     val degrees: Float,
 )
 
-private val RotationReadoutTextStyle = TextStyle(
+/**
+ * State of the live resize readout: where the gesture's starting bounding box
+ * sat in world space, which handle is being dragged, and the current size.
+ */
+private data class ResizeReadout(
+    val anchorWorld: Offset,
+    val handle: ResizeHandle,
+    val width: Float,
+    val height: Float,
+)
+
+private val GestureReadoutTextStyle = TextStyle(
     color = Color.White,
     fontSize = 18.sp,
     fontWeight = FontWeight.Bold,
@@ -1792,13 +1843,94 @@ private fun DrawScope.drawRotationReadout(
     textMeasurer: androidx.compose.ui.text.TextMeasurer,
     accent: Color,
 ) {
-    val layout = textMeasurer.measure(
+    drawGestureReadout(
         text = "${rotationDegreesForDisplay(readout.degrees)}°",
-        style = RotationReadoutTextStyle,
+        anchorWorld = readout.anchorWorld,
+        viewport = viewport,
+        textMeasurer = textMeasurer,
+        accent = accent,
+    )
+}
+
+/**
+ * Draw the live resize readout: the changed dimension for an edge handle, or
+ * both dimensions on one line for a corner (proportional) handle.
+ */
+private fun DrawScope.drawResizeReadout(
+    readout: ResizeReadout,
+    viewport: Viewport,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    accent: Color,
+    widthLabel: String,
+    heightLabel: String,
+) {
+    val corner = readout.handle.isCorner()
+    val text = resizeReadoutText(
+        width = readout.width,
+        height = readout.height,
+        showsWidth = corner ||
+            readout.handle == ResizeHandle.Left ||
+            readout.handle == ResizeHandle.Right,
+        showsHeight = corner ||
+            readout.handle == ResizeHandle.Top ||
+            readout.handle == ResizeHandle.Bottom,
+        widthLabel = widthLabel,
+        heightLabel = heightLabel,
+    )
+    if (text.isEmpty()) return
+    drawGestureReadout(
+        text = text,
+        anchorWorld = readout.anchorWorld,
+        viewport = viewport,
+        textMeasurer = textMeasurer,
+        accent = accent,
+    )
+}
+
+/** Formats the live resize readout text from the current dimensions. */
+internal fun resizeReadoutText(
+    width: Float,
+    height: Float,
+    showsWidth: Boolean,
+    showsHeight: Boolean,
+    widthLabel: String,
+    heightLabel: String,
+): String {
+    val parts = buildList {
+        if (showsWidth) add("$widthLabel ${formatResizeReadoutValue(width)}")
+        if (showsHeight) add("$heightLabel ${formatResizeReadoutValue(height)}")
+    }
+    return parts.joinToString(", ")
+}
+
+/** Rounds a dimension to one decimal for the readout, dropping `.0`. */
+private fun formatResizeReadoutValue(value: Float): String {
+    if (!value.isFinite()) return "0"
+    if (abs(value) > 10_000_000f) return value.toString()
+    val tenths = (value * 10f).roundToInt()
+    val whole = tenths / 10
+    val fraction = abs(tenths % 10)
+    return if (fraction == 0) whole.toString() else "$whole.$fraction"
+}
+
+/**
+ * Shared callout drawing: white bold text with an accent outline above the
+ * anchored world point, in screen space so its size is zoom-independent.
+ */
+private fun DrawScope.drawGestureReadout(
+    text: String,
+    anchorWorld: Offset,
+    viewport: Viewport,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    accent: Color,
+) {
+    val layout = textMeasurer.measure(
+        text = text,
+        style = GestureReadoutTextStyle,
     )
     val gap = 6.dp.toPx()
     val strokeWidth = 3.dp.toPx()
-    val corner = viewport.worldToScreen(readout.anchorWorld)
+    val corner = viewport.worldToScreen(anchorWorld)
     val topLeft = Offset(corner.x, corner.y - gap - layout.size.height)
     drawText(
         textLayoutResult = layout,
