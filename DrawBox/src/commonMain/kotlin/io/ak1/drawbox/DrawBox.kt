@@ -1050,6 +1050,8 @@ fun DrawBox(
                                 // element; map the pointer back to the true edge so
                                 // resizing tracks without a padding-sized jump.
                                 val paddingWorld = chromeMetrics.paddingPx / s.viewport.scale
+                                val minResizeWorld =
+                                    chromeMetrics.minResizeDimensionWorld(s.viewport.scale)
                                 val localOffset = i.handle.outwardDir() * paddingWorld
                                 val rot = i.originalElement.rotation
                                 val worldOffset = if (rot == 0f) localOffset
@@ -1065,7 +1067,7 @@ fun DrawBox(
                                     val aabbOf: (Offset) -> Rect = { p ->
                                         i.originalElement.withBounds(
                                             resizeBoundsForElement(
-                                                i.originalElement, i.handle, p,
+                                                i.originalElement, i.handle, p, minResizeWorld,
                                             ),
                                         ).visualAabb()
                                     }
@@ -1088,7 +1090,7 @@ fun DrawBox(
                                     alignmentGuides = emptyList()
                                 }
                                 val newBounds = resizeBoundsForElement(
-                                    i.originalElement, i.handle, snappedPointer,
+                                    i.originalElement, i.handle, snappedPointer, minResizeWorld,
                                 )
                                 latestOnIntent(Intent.SetElementBounds(i.elementId, newBounds))
                                 resizeReadout = resizeReadout?.copy(
@@ -1831,6 +1833,23 @@ private class SelectionChromeMetrics(
     val accent: Color,
 )
 
+/** Edge-midpoint handles are drawn slightly smaller than corner handles. */
+private const val EDGE_HANDLE_RADIUS_FACTOR = 0.8f
+
+/**
+ * Smallest tight element dimension (world units) at which two adjacent corner
+ * handles on the selection box touch each other. Each corner handle's outer
+ * extent is half its diameter plus half the outline stroke; the box sits
+ * [paddingPx] outside the tight bounds on both sides. Clamped to at least one
+ * world unit (the model's own minimum).
+ */
+private fun SelectionChromeMetrics.minResizeDimensionWorld(viewportScale: Float): Float {
+    if (viewportScale <= 0f) return 1f
+    val cornerOuterRadius = handleSizePx * 0.5f + strokeWidthPx * 0.5f
+    val minScreenPx = 2f * cornerOuterRadius - 2f * paddingPx
+    return maxOf(1f, minScreenPx / viewportScale)
+}
+
 /**
  * State of the live rotation readout: where the gesture's starting bounding
  * box sat in world space and the element's current absolute rotation.
@@ -2171,8 +2190,14 @@ private fun DrawScope.drawSelectionForElement(
     val strokeWorld = metrics.strokeWidthPx * inverseScale
     val cornerWorld = metrics.cornerRadiusPx * inverseScale
     val handleRadius = metrics.handleSizePx * 0.5f * inverseScale
-    val edgeRadius = handleRadius * 0.8f
+    val edgeRadius = handleRadius * EDGE_HANDLE_RADIUS_FACTOR
     val rotHandle = rotationHandleLocal(box, rotationOffsetWorld)
+    // Edge-midpoint handles disappear once they would touch a corner handle on
+    // the same side, leaving only the corner handles on a very small element.
+    val midpointTouchDistance =
+        handleRadius + edgeRadius + strokeWorld
+    val hideHorizontalMidpoints = box.width * 0.5f <= midpointTouchDistance
+    val hideVerticalMidpoints = box.height * 0.5f <= midpointTouchDistance
 
     // Every handle as (center, radius): full-size rounded squares on the corners
     // (both-axis resize), slightly smaller on the edge midpoints (single-axis),
@@ -2180,7 +2205,14 @@ private fun DrawScope.drawSelectionForElement(
     val handles = buildList {
         add(rotHandle to handleRadius)
         resizeHandlesLocal(box).forEach { (handle, p) ->
-            add(p to if (handle.isCorner()) handleRadius else edgeRadius)
+            val hiddenMidpoint = when (handle) {
+                ResizeHandle.Top, ResizeHandle.Bottom -> hideHorizontalMidpoints
+                ResizeHandle.Left, ResizeHandle.Right -> hideVerticalMidpoints
+                else -> false
+            }
+            if (!hiddenMidpoint) {
+                add(p to if (handle.isCorner()) handleRadius else edgeRadius)
+            }
         }
     }
 

@@ -774,13 +774,12 @@ fun resizeBounds(
     rotation: Float,
     handle: ResizeHandle,
     pointer: Offset,
+    minSize: Float = 1f,
 ): Rect {
     val centerOld = originalBounds.center
     val localPointer = if (rotation == 0f) pointer
                        else rotateAround(pointer, centerOld, -rotation)
-    val newBoundsLocal = applyHandleDrag(originalBounds, handle, localPointer)
-        .normalized()
-        .minSize(1f)
+    val newBoundsLocal = applyHandleDrag(originalBounds, handle, localPointer, minSize)
     if (rotation == 0f) return newBoundsLocal
 
     val centerNew = newBoundsLocal.center
@@ -795,15 +794,71 @@ fun resizeBounds(
     )
 }
 
-private fun applyHandleDrag(rect: Rect, handle: ResizeHandle, p: Offset): Rect = when (handle) {
-    ResizeHandle.TopLeft     -> Rect(p.x, p.y, rect.right, rect.bottom)
-    ResizeHandle.Top         -> Rect(rect.left, p.y, rect.right, rect.bottom)
-    ResizeHandle.TopRight    -> Rect(rect.left, p.y, p.x, rect.bottom)
-    ResizeHandle.Right       -> Rect(rect.left, rect.top, p.x, rect.bottom)
-    ResizeHandle.BottomRight -> Rect(rect.left, rect.top, p.x, p.y)
-    ResizeHandle.Bottom      -> Rect(rect.left, rect.top, rect.right, p.y)
-    ResizeHandle.BottomLeft  -> Rect(p.x, rect.top, rect.right, p.y)
-    ResizeHandle.Left        -> Rect(p.x, rect.top, rect.right, rect.bottom)
+/**
+ * Move the edges owned by [handle] to [p] without letting any edge cross its
+ * opposite edge: each axis keeps at least [minSize] (capped at the original
+ * dimension so already-tiny elements are not forced to grow). This stops a
+ * drag past the opposite edge from flipping the element inside out.
+ */
+private fun applyHandleDrag(
+    rect: Rect,
+    handle: ResizeHandle,
+    p: Offset,
+    minSize: Float = 1f,
+): Rect {
+    val safeMin = if (minSize.isFinite() && minSize > 0f) minSize else 1f
+    val minW = min(safeMin, rect.width)
+    val minH = min(safeMin, rect.height)
+    return when (handle) {
+        ResizeHandle.TopLeft -> Rect(
+            min(p.x, rect.right - minW),
+            min(p.y, rect.bottom - minH),
+            rect.right,
+            rect.bottom,
+        )
+        ResizeHandle.Top -> Rect(
+            rect.left,
+            min(p.y, rect.bottom - minH),
+            rect.right,
+            rect.bottom,
+        )
+        ResizeHandle.TopRight -> Rect(
+            rect.left,
+            min(p.y, rect.bottom - minH),
+            max(p.x, rect.left + minW),
+            rect.bottom,
+        )
+        ResizeHandle.Right -> Rect(
+            rect.left,
+            rect.top,
+            max(p.x, rect.left + minW),
+            rect.bottom,
+        )
+        ResizeHandle.BottomRight -> Rect(
+            rect.left,
+            rect.top,
+            max(p.x, rect.left + minW),
+            max(p.y, rect.top + minH),
+        )
+        ResizeHandle.Bottom -> Rect(
+            rect.left,
+            rect.top,
+            rect.right,
+            max(p.y, rect.top + minH),
+        )
+        ResizeHandle.BottomLeft -> Rect(
+            min(p.x, rect.right - minW),
+            rect.top,
+            rect.right,
+            max(p.y, rect.top + minH),
+        )
+        ResizeHandle.Left -> Rect(
+            min(p.x, rect.right - minW),
+            rect.top,
+            rect.right,
+            rect.bottom,
+        )
+    }
 }
 
 /**
@@ -822,14 +877,15 @@ fun resizeBoundsForElement(
     element: Element,
     handle: ResizeHandle,
     pointer: Offset,
+    minSize: Float = 1f,
 ): Rect {
     val originalBounds = element.bounds()
     val rotation = element.rotation
     val centerOld = originalBounds.center
     val localPointer = if (rotation == 0f) pointer
                        else rotateAround(pointer, centerOld, -rotation)
-    val raw = applyHandleDrag(originalBounds, handle, localPointer).normalized().minSize(1f)
-    val constrained = constrainBoundsForType(element, handle, raw, originalBounds)
+    val raw = applyHandleDrag(originalBounds, handle, localPointer, minSize)
+    val constrained = constrainBoundsForType(element, handle, raw, originalBounds, minSize)
     if (rotation == 0f) return constrained
 
     val centerNew = constrained.center
@@ -849,6 +905,7 @@ private fun constrainBoundsForType(
     handle: ResizeHandle,
     raw: Rect,
     original: Rect,
+    minSize: Float,
 ): Rect {
     if (element is Element.Shape && element.shapeType == ShapeType.CIRCLE) {
         // Edge handles deform a circle into an oval freely, anchored at the
@@ -856,7 +913,7 @@ private fun constrainBoundsForType(
         // while round), anchored at the opposite corner.
         val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
             handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
-        return if (corner) constrainCornerAspectRatio(handle, raw, original) else raw
+        return if (corner) constrainCornerAspectRatio(handle, raw, original, minSize) else raw
     }
 
     // Corner handles keep a shape's, group's or image's aspect ratio so
@@ -868,24 +925,30 @@ private fun constrainBoundsForType(
     val aspectLocked = element is Element.Shape || element is Element.Group ||
         element is Element.Image
     if (!corner || !aspectLocked) return raw
-    return constrainCornerAspectRatio(handle, raw, original)
+    return constrainCornerAspectRatio(handle, raw, original, minSize)
 }
 
 /**
  * Proportional corner resize: follows the axis with the larger relative change,
- * keeps the opposite corner anchored, and never lets either side fall below one
- * world unit.
+ * keeps the opposite corner anchored, and never lets either side fall below
+ * [minSize] (capped at each original dimension so already-tiny elements are
+ * not forced to grow).
  */
 private fun constrainCornerAspectRatio(
     handle: ResizeHandle,
     raw: Rect,
     original: Rect,
+    minSize: Float,
 ): Rect {
     if (original.width <= 0f || original.height <= 0f) return raw
+    val safeMin = if (minSize.isFinite() && minSize > 0f) minSize else 1f
     val scaleX = raw.width / original.width
     val scaleY = raw.height / original.height
     val scale = if (abs(scaleX - 1f) >= abs(scaleY - 1f)) scaleX else scaleY
-    val minScale = max(1f / original.width, 1f / original.height)
+    val minScale = max(
+        min(safeMin, original.width) / original.width,
+        min(safeMin, original.height) / original.height,
+    )
     val safeScale = scale.coerceAtLeast(minScale)
     val width = original.width * safeScale
     val height = original.height * safeScale

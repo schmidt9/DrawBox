@@ -171,6 +171,64 @@ class GeometryTest {
     }
 
     @Test
+    fun resizeBoundsStopsAtMinimumInsteadOfInverting() {
+        val original = Rect(0f, 0f, 100f, 50f)
+
+        val resized = resizeBounds(
+            original,
+            0f,
+            ResizeHandle.TopLeft,
+            Offset(150f, 80f),
+            minSize = 10f,
+        )
+
+        assertRectEquals(Rect(90f, 40f, 100f, 50f), resized)
+    }
+
+    @Test
+    fun edgeResizeClampsToMinimumSize() {
+        val shape = rectShape(0f, 0f, 200f, 100f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.Right,
+            Offset(-100f, 50f),
+            minSize = 20f,
+        )
+
+        assertRectEquals(Rect(0f, 0f, 20f, 100f), newBounds)
+    }
+
+    @Test
+    fun cornerResizeRespectsMinimumSize() {
+        val shape = rectShape(0f, 0f, 200f, 100f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.BottomRight,
+            Offset(-100f, -100f),
+            minSize = 20f,
+        )
+
+        // Aspect ratio stays 2:1 and the minimum height (20) wins.
+        assertRectEquals(Rect(0f, 0f, 40f, 20f), newBounds)
+    }
+
+    @Test
+    fun cornerResizeDoesNotForceTinyShapeToGrow() {
+        val shape = rectShape(0f, 0f, 4f, 2f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.BottomRight,
+            Offset(0f, 0f),
+            minSize = 20f,
+        )
+
+        assertRectEquals(Rect(0f, 0f, 4f, 2f), newBounds)
+    }
+
+    @Test
     fun circleBoundsInscribesCircleNotChordOfPoints() {
         // Diameter from (0,0) to (100,100): center (50,50), radius 50√2 ≈ 70.71.
         // The bbox of the two points is 100×100, but the circle is wider.
