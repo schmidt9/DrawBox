@@ -2541,10 +2541,26 @@ private fun DrawScope.drawTextElement(
         runs = element.runs,
         lineHeightMultiplier = element.lineHeightMultiplier,
     )
+    val layoutTopLeft = element.framedTopLeft(layout.size.height.toFloat())
+    // Paragraph-level alignment overrides are laid out against the wider
+    // layout box, so keep the base placement for those rather than shifting
+    // every paragraph by the block alignment's correction.
+    val hasAlignmentOverrides = element.runs.any {
+        it.alignment != null && it.alignment != element.alignment
+    }
+    val offsetX = if (hasAlignmentOverrides) {
+        0f
+    } else {
+        textAlignmentOffsetX(
+            alignment = element.alignment,
+            wrapWidth = wrapWidth,
+            layoutWidth = layout.size.width.toFloat(),
+        )
+    }
     drawText(
         textLayoutResult = layout,
         color = element.color,
-        topLeft = element.framedTopLeft(layout.size.height.toFloat()),
+        topLeft = Offset(layoutTopLeft.x + offsetX, layoutTopLeft.y),
         alpha = element.opacity,
     )
 }

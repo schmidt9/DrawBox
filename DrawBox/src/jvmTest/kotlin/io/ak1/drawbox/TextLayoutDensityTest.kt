@@ -161,6 +161,17 @@ class TextLayoutDensityTest {
     }
 
     @Test
+    fun alignmentOffsetCompensatesForWrapSlack() {
+        // Layout width is widened by WRAP_SLACK_PX; CENTER/RIGHT alignment is
+        // resolved in that wider box and must be shifted back into the
+        // element's nominal wrap box.
+        assertEquals(0f, textAlignmentOffsetX(TextAlignment.LEFT, 100f, 103f))
+        assertEquals(-1.5f, textAlignmentOffsetX(TextAlignment.CENTER, 100f, 103f), 1e-4f)
+        assertEquals(-3f, textAlignmentOffsetX(TextAlignment.RIGHT, 100f, 103f), 1e-4f)
+        assertEquals(-1.58f, textAlignmentOffsetX(TextAlignment.CENTER, 24.84f, 28f), 1e-4f)
+    }
+
+    @Test
     fun fractionalWrapWidthRoundsUpInsteadOfTruncating() {
         // Imported Visio labels can have sub-pixel wrap widths. A "ЮВ" label
         // with a 24.84 px box needs 24.13 px; flooring the layout width to 24

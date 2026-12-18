@@ -312,6 +312,27 @@ internal fun textLayoutWidth(wrapWidth: Float): Int {
 }
 
 /**
+ * Horizontal draw offset (world px) that places a laid-out text block inside
+ * the element's nominal wrap box [wrapWidth].
+ *
+ * Layout is measured against [textLayoutWidth], which is wider than the wrap
+ * box by [WRAP_SLACK_PX]. Compose resolves CENTER/RIGHT alignment inside that
+ * wider layout box, which would shift the glyphs right by half the slack
+ * (center) or the full slack (right) relative to bounds(), the inline editor
+ * and SVG export, which all use the nominal wrap width. LEFT-aligned text
+ * starts at the box's left edge and needs no correction.
+ */
+internal fun textAlignmentOffsetX(
+    alignment: TextAlignment,
+    wrapWidth: Float,
+    layoutWidth: Float,
+): Float = when (alignment) {
+    TextAlignment.LEFT -> 0f
+    TextAlignment.CENTER -> (wrapWidth - layoutWidth) * 0.5f
+    TextAlignment.RIGHT -> wrapWidth - layoutWidth
+}
+
+/**
  * Largest relative overflow a single word may take just to avoid a mid-word
  * break. Visible labels sit a few percent over their box after font
  * substitution; anything further is a genuinely overlong word that the source
