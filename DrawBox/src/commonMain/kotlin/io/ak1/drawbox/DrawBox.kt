@@ -1185,14 +1185,41 @@ fun DrawBox(
                     // Drawing modes begin on the first movement with zero touch-
                     // slop, so a stroke / shape / eraser pass starts the instant
                     // the finger moves and exactly at the press point — no ~8dp
-                    // lead-in. SELECT / PAN keep the system slop so a click with
-                    // small jitter isn't misread as a drag. A plain tap (no
-                    // movement) returns early and is handled by the
-                    // detectTapGestures handler above, so nothing is double-
-                    // inserted and a pinch that starts before any drag leaves no
-                    // stray dot.
+                    // lead-in. Precision-pointer resize and rotate handles also
+                    // skip the slop, so grabbing a handle with a mouse/stylus
+                    // starts the transform immediately instead of freezing until
+                    // the pointer crosses the drag threshold. Touch keeps the
+                    // slop (finger jitter would otherwise micro-resize on taps),
+                    // as do other SELECT / PAN drags, so a click with small
+                    // jitter isn't misread as a drag. A plain tap (no movement)
+                    // returns early and is handled by the detectTapGestures
+                    // handler above, so nothing is double-inserted and a pinch
+                    // that starts before any drag leaves no stray dot.
+                    val downState = latestState
+                    val precisionPointer =
+                        down.type == PointerType.Mouse || down.type == PointerType.Stylus
+                    val onTransformHandle = precisionPointer &&
+                        downState.effectiveMode == Mode.SELECT &&
+                        run {
+                            val downWorld =
+                                downState.viewport.screenToWorld(down.position)
+                            val hit = classifySelection(
+                                state = downState,
+                                pointerWorld = downWorld,
+                                handleHitWorld = handleHitPx / downState.viewport.scale,
+                                rotationOffsetWorld =
+                                    rotationOffsetPx / downState.viewport.scale,
+                                pickToleranceWorld =
+                                    pickTolerancePx / downState.viewport.scale,
+                                paddingWorld =
+                                    chromeMetrics.paddingPx / downState.viewport.scale,
+                            )
+                            hit is SelectionInteraction.Resize ||
+                                hit is SelectionInteraction.Rotate
+                        }
+                    val zeroSlop = drawing || onTransformHandle
                     var overSlop = Offset.Zero
-                    val firstDrag = if (drawing) {
+                    val firstDrag = if (zeroSlop) {
                         awaitSinglePointerDragOrCancellation(down.id)
                     } else {
                         awaitTouchSlopOrCancellation(down.id) { change, over ->
@@ -1205,8 +1232,8 @@ fun DrawBox(
                     }
 
                     onDragStart(down.position)
-                    onDrag(firstDrag, if (drawing) firstDrag.positionChange() else overSlop)
-                    if (drawing) firstDrag.consume()
+                    onDrag(firstDrag, if (zeroSlop) firstDrag.positionChange() else overSlop)
+                    if (zeroSlop) firstDrag.consume()
 
                     if (drawing) {
                         when (dragSinglePointer(firstDrag.id) { change ->
