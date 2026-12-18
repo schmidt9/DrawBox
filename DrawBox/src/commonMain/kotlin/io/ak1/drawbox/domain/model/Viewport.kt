@@ -15,8 +15,9 @@ import kotlin.math.min
  *   `s = w * scale + offset`
  *   `w = (s - offset) / scale`
  *
- * Camera state is session state — not serialized, not in undo history. Mutate
- * by returning a new [Viewport] via [panBy], [zoomBy], or [zoomTo].
+ * Camera state is view state: it can be saved with a page but is never part of
+ * undo history. Mutate by returning a new [Viewport] via [panBy], [zoomBy], or
+ * [zoomTo].
  */
 data class Viewport(
     val offset: Offset = Offset.Zero,

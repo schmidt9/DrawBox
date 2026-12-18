@@ -897,6 +897,12 @@ data class PagePayLoad(
     val bgColor: Color,
     val elements: List<Element>,
     val layers: List<Layer> = emptyList(),
+    /**
+     * Saved camera for this page, or null when the page was never viewed (or
+     * comes from an importer); such pages are fitted to the visible canvas by
+     * the host the first time they are shown.
+     */
+    val viewport: Viewport? = null,
 )
 
 /** A multi-page document plus the page the editor should open. */
@@ -913,6 +919,15 @@ data class SerializablePage(
     val elements: List<SerializableElement>,
     /** Page-local layers; null/absent in documents written before layers. */
     val layers: List<SerializableLayer>? = null,
+    /** Saved camera; null/absent in documents written before cameras. */
+    val viewport: SerializableViewport? = null,
+)
+
+@kotlinx.serialization.Serializable
+data class SerializableViewport(
+    val offsetX: Float,
+    val offsetY: Float,
+    val scale: Float,
 )
 
 @kotlinx.serialization.Serializable
@@ -933,6 +948,13 @@ private fun PagePayLoad.toSerializablePage(
     bgColor = bgColor.toHexString(),
     elements = elements.map { it.toDto(imageCodec).toSerializableElement() },
     layers = layers.map { it.toSerializableLayer() },
+    viewport = viewport?.let {
+        SerializableViewport(
+            offsetX = it.offset.x,
+            offsetY = it.offset.y,
+            scale = it.scale,
+        )
+    },
 )
 
 private fun SerializablePage.toPagePayLoad(
@@ -947,6 +969,21 @@ private fun SerializablePage.toPagePayLoad(
             .withNormalizedNames()
             .sanitizeLayerIds(layers),
         layers = layers,
+        viewport = viewport?.toViewportOrNull(),
+    )
+}
+
+/**
+ * Restores a saved camera, dropping malformed values so a damaged entry falls
+ * back to fitting the page instead of showing an unusable view.
+ */
+private fun SerializableViewport.toViewportOrNull(): Viewport? {
+    if (!offsetX.isFinite() || !offsetY.isFinite() || !scale.isFinite() || scale <= 0f) {
+        return null
+    }
+    return Viewport(
+        offset = Offset(offsetX, offsetY),
+        scale = scale.coerceIn(Viewport.MIN_SCALE, Viewport.MAX_SCALE),
     )
 }
 
