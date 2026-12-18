@@ -62,6 +62,9 @@ internal data class ResizeSnapResult(
 private const val MIN_RESIZE_SLOPE = 0.05f
 private const val MAX_RESIZE_CORRECTION_FACTOR = 4f
 
+/** Ctrl/Cmd resize grid step in world pixels (desktop grid snapping). */
+internal const val RESIZE_GRID_SNAP_STEP: Float = 10f
+
 // ==================== Target collection ====================
 
 internal fun unionRects(rects: Iterable<Rect>): Rect? {

@@ -878,6 +878,7 @@ fun resizeBoundsForElement(
     handle: ResizeHandle,
     pointer: Offset,
     minSize: Float = 1f,
+    snapStep: Float? = null,
 ): Rect {
     val originalBounds = element.bounds()
     val rotation = element.rotation
@@ -886,19 +887,132 @@ fun resizeBoundsForElement(
                        else rotateAround(pointer, centerOld, -rotation)
     val raw = applyHandleDrag(originalBounds, handle, localPointer, minSize)
     val constrained = constrainBoundsForType(element, handle, raw, originalBounds, minSize)
-    if (rotation == 0f) return constrained
+    val finalBounds = if (snapStep != null && snapStep.isFinite() && snapStep > 0f) {
+        snapBoundsDimensions(
+            element = element,
+            handle = handle,
+            constrained = constrained,
+            raw = raw,
+            original = originalBounds,
+            minSize = minSize,
+            step = snapStep,
+        )
+    } else {
+        constrained
+    }
+    if (rotation == 0f) return finalBounds
 
-    val centerNew = constrained.center
+    val centerNew = finalBounds.center
     val deltaCenter = Offset(centerOld.x - centerNew.x, centerOld.y - centerNew.y)
     val rotatedDelta = rotateAround(deltaCenter, Offset.Zero, rotation)
     val shift = Offset(deltaCenter.x - rotatedDelta.x, deltaCenter.y - rotatedDelta.y)
     return Rect(
-        left = constrained.left + shift.x,
-        top = constrained.top + shift.y,
-        right = constrained.right + shift.x,
-        bottom = constrained.bottom + shift.y,
+        left = finalBounds.left + shift.x,
+        top = finalBounds.top + shift.y,
+        right = finalBounds.right + shift.x,
+        bottom = finalBounds.bottom + shift.y,
     )
 }
+
+/**
+ * Snap the dimensions changed by [handle] to multiples of [step] while keeping
+ * the opposite edge/corner anchored. Aspect-locked corner resizes snap their
+ * dominant axis to [step] and round the proportional counterpart to whole
+ * pixels, so the result stays proportional without a fractional readout.
+ */
+private fun snapBoundsDimensions(
+    element: Element,
+    handle: ResizeHandle,
+    constrained: Rect,
+    raw: Rect,
+    original: Rect,
+    minSize: Float,
+    step: Float,
+): Rect {
+    val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
+        handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
+    val aspectLocked = corner && when (element) {
+        is Element.Shape, is Element.Group, is Element.Image -> true
+        else -> false
+    }
+    val safeMin = if (minSize.isFinite() && minSize > 0f) minSize else 1f
+    val minW = min(safeMin, original.width)
+    val minH = min(safeMin, original.height)
+
+    if (aspectLocked && original.width > 0f && original.height > 0f &&
+        constrained.width > 0f && constrained.height > 0f
+    ) {
+        val scaleX = raw.width / original.width
+        val scaleY = raw.height / original.height
+        val widthDominates = abs(scaleX - 1f) >= abs(scaleY - 1f)
+        val chosen = if (widthDominates) {
+            snapDimensionToStep(constrained.width, step, minW) / original.width
+        } else {
+            snapDimensionToStep(constrained.height, step, minH) / original.height
+        }
+        val minScale = max(minW / original.width, minH / original.height)
+        val safeScale = max(chosen, minScale)
+        val width = max(round(original.width * safeScale), minW)
+        val height = max(round(original.height * safeScale), minH)
+        val anchor = anchorLocalForHandle(handle, original)
+        return when (handle) {
+            ResizeHandle.TopLeft ->
+                Rect(anchor.x - width, anchor.y - height, anchor.x, anchor.y)
+            ResizeHandle.TopRight ->
+                Rect(anchor.x, anchor.y - height, anchor.x + width, anchor.y)
+            ResizeHandle.BottomLeft ->
+                Rect(anchor.x - width, anchor.y, anchor.x, anchor.y + height)
+            else ->
+                Rect(anchor.x, anchor.y, anchor.x + width, anchor.y + height)
+        }
+    }
+
+    val changesWidth = handle != ResizeHandle.Top && handle != ResizeHandle.Bottom
+    val changesHeight = handle != ResizeHandle.Left && handle != ResizeHandle.Right
+    val width = if (changesWidth) {
+        snapDimensionToStep(constrained.width, step, minW)
+    } else {
+        constrained.width
+    }
+    val height = if (changesHeight) {
+        snapDimensionToStep(constrained.height, step, minH)
+    } else {
+        constrained.height
+    }
+    val anchor = anchorLocalForHandle(handle, original)
+    var left = constrained.left
+    var right = constrained.right
+    if (changesWidth) {
+        when (handle) {
+            ResizeHandle.TopLeft, ResizeHandle.BottomLeft, ResizeHandle.Left -> {
+                right = anchor.x
+                left = right - width
+            }
+            ResizeHandle.TopRight, ResizeHandle.BottomRight, ResizeHandle.Right -> {
+                left = anchor.x
+                right = left + width
+            }
+        }
+    }
+    var top = constrained.top
+    var bottom = constrained.bottom
+    if (changesHeight) {
+        when (handle) {
+            ResizeHandle.TopLeft, ResizeHandle.TopRight, ResizeHandle.Top -> {
+                bottom = anchor.y
+                top = bottom - height
+            }
+            ResizeHandle.BottomLeft, ResizeHandle.BottomRight, ResizeHandle.Bottom -> {
+                top = anchor.y
+                bottom = top + height
+            }
+        }
+    }
+    return Rect(left, top, right, bottom)
+}
+
+private fun snapDimensionToStep(value: Float, step: Float, minValue: Float): Float =
+    max(round(value / step) * step, minValue)
 
 private fun constrainBoundsForType(
     element: Element,

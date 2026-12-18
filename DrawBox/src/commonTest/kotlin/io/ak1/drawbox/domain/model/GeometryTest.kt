@@ -470,6 +470,70 @@ class GeometryTest {
     }
 
     @Test
+    fun gridSnapRoundsResizedWidthEvenWithFractionalAnchor() {
+        val shape = rectShape(15.5f, 20f, 115.5f, 70f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.Right,
+            Offset(137.3f, 45f),
+            snapStep = 10f,
+        )
+
+        assertRectEquals(Rect(15.5f, 20f, 135.5f, 70f), newBounds)
+    }
+
+    @Test
+    fun gridSnapRoundsLeftEdgeDimensionAnchoredRight() {
+        val shape = rectShape(15.5f, 20f, 115.5f, 70f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.Left,
+            Offset(12.3f, 45f),
+            snapStep = 10f,
+        )
+
+        assertRectEquals(Rect(15.5f, 20f, 115.5f, 70f), newBounds)
+    }
+
+    @Test
+    fun gridSnapRoundsBothDimensionsForFreeCorner() {
+        val text = Element.Text(
+            text = "Hi",
+            fontSize = 20f,
+            color = Color.Black,
+            topLeft = Offset(0f, 0f),
+            wrapWidth = 100f,
+            measuredHeight = 50f,
+        )
+
+        val newBounds = resizeBoundsForElement(
+            text,
+            ResizeHandle.BottomRight,
+            Offset(138.4f, 63.2f),
+            snapStep = 10f,
+        )
+
+        assertRectEquals(Rect(0f, 0f, 140f, 60f), newBounds)
+    }
+
+    @Test
+    fun gridSnapAspectLockedCornerRoundsBothDimensionsToWholePixels() {
+        val shape = rectShape(10.5f, 20.5f, 143.5f, 97.5f)
+
+        val newBounds = resizeBoundsForElement(
+            shape,
+            ResizeHandle.BottomRight,
+            Offset(160.5f, 118.5f),
+            snapStep = 10f,
+        )
+
+        // Height snaps to 100 and the proportional width (133:77) is 173.
+        assertRectEquals(Rect(10.5f, 20.5f, 183.5f, 120.5f), newBounds)
+    }
+
+    @Test
     fun cornerResizeLeavesTextUnlocked() {
         val text = Element.Text(
             text = "Hi",

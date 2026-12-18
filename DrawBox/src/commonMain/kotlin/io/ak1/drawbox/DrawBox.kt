@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
@@ -39,9 +38,12 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -131,6 +133,7 @@ import io.ak1.drawbox.domain.model.resizeBoundsForElement
 import io.ak1.drawbox.domain.model.rotateAround
 import io.ak1.drawbox.domain.model.rotatedAncestorSubtreeIds
 import io.ak1.drawbox.domain.model.rotationDegreesForDisplay
+import io.ak1.drawbox.domain.model.RESIZE_GRID_SNAP_STEP
 import io.ak1.drawbox.domain.model.snapResizePointer
 import io.ak1.drawbox.domain.model.snapRotationDegrees
 import io.ak1.drawbox.domain.model.stepMoveSnap
@@ -1060,37 +1063,60 @@ fun DrawBox(
                                     i.elementId, world,
                                 )
                                 val rawPointer = pointerLocal - worldOffset
+                                val direction = i.handle.outwardDir()
+                                val edgeX = direction.x.toInt()
+                                val edgeY = direction.y.toInt()
+                                val aabbOf: (Offset) -> Rect = { p ->
+                                    i.originalElement.withBounds(
+                                        resizeBoundsForElement(
+                                            i.originalElement, i.handle, p, minResizeWorld,
+                                        ),
+                                    ).visualAabb()
+                                }
 
-                                val snappedPointer: Offset
+                                var snappedPointer = rawPointer
+                                var guides: List<AlignmentGuide> = emptyList()
+                                var snappedToShape = false
                                 if (resizeSnapEnabled && resizeTargets.isNotEmpty()) {
-                                    val direction = i.handle.outwardDir()
-                                    val aabbOf: (Offset) -> Rect = { p ->
-                                        i.originalElement.withBounds(
-                                            resizeBoundsForElement(
-                                                i.originalElement, i.handle, p, minResizeWorld,
-                                            ),
-                                        ).visualAabb()
-                                    }
                                     val snap = snapResizePointer(
                                         rawPointer = rawPointer,
                                         aabbOf = aabbOf,
-                                        edgeX = direction.x.toInt(),
-                                        edgeY = direction.y.toInt(),
+                                        edgeX = edgeX,
+                                        edgeY = edgeY,
                                         targets = resizeTargets,
                                         threshold = alignmentSnapThresholdPx /
                                             s.viewport.scale,
                                         mergeEpsilon = alignmentMergeEpsilonPx /
                                             s.viewport.scale,
                                     )
-                                    snappedPointer = rawPointer +
-                                        snap.parentPointerCorrection
-                                    alignmentGuides = snap.guides
-                                } else {
-                                    snappedPointer = rawPointer
-                                    alignmentGuides = emptyList()
+                                    if (snap.parentPointerCorrection != Offset.Zero ||
+                                        snap.guides.isNotEmpty()
+                                    ) {
+                                        snappedPointer = rawPointer +
+                                            snap.parentPointerCorrection
+                                        guides = snap.guides
+                                        snappedToShape = true
+                                    }
                                 }
+                                // Desktop grid snapping: Ctrl/Cmd snaps the
+                                // changed dimension(s) to 10 px steps, but only
+                                // when no snapping to another shape was found
+                                // above.
+                                val gridSnapStep =
+                                    if (!snappedToShape && resizeSnapEnabled &&
+                                        commandModifierDown.value
+                                    ) {
+                                        RESIZE_GRID_SNAP_STEP
+                                    } else {
+                                        null
+                                    }
+                                alignmentGuides = guides
                                 val newBounds = resizeBoundsForElement(
-                                    i.originalElement, i.handle, snappedPointer, minResizeWorld,
+                                    i.originalElement,
+                                    i.handle,
+                                    snappedPointer,
+                                    minResizeWorld,
+                                    snapStep = gridSnapStep,
                                 )
                                 latestOnIntent(Intent.SetElementBounds(i.elementId, newBounds))
                                 resizeReadout = resizeReadout?.copy(
@@ -1175,7 +1201,9 @@ fun DrawBox(
                 }
 
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDownOrMacCtrlClick(
+                        allowCtrlClick = latestState.effectiveMode == Mode.SELECT,
+                    )
                     val drawing = latestState.effectiveMode.isDrawingMode()
 
                     // Two fingers landed together: this is a pan/pinch, not a
@@ -1571,6 +1599,29 @@ private fun Mode.isDrawingMode(): Boolean =
 
 /** How a single-pointer drawing drag ended. */
 private enum class SinglePointerDragResult { Completed, Cancelled, MultiTouch }
+
+/**
+ * `awaitFirstDown(requireUnconsumed = false)`, but on macOS a Ctrl+click is
+ * delivered as a secondary mouse button and Compose's desktop guard ignores
+ * non-primary mouse presses. When [allowCtrlClick] is set, a Ctrl+secondary
+ * press is treated as a primary down so SELECT-mode Ctrl/Cmd-drag gestures
+ * (such as resizing with grid snapping) still start.
+ */
+private suspend fun AwaitPointerEventScope.awaitFirstDownOrMacCtrlClick(
+    allowCtrlClick: Boolean,
+): PointerInputChange {
+    while (true) {
+        val event = awaitPointerEvent()
+        val mouseOnly = event.changes.all { it.type == PointerType.Mouse }
+        val ctrlClick = allowCtrlClick &&
+            event.buttons.isSecondaryPressed &&
+            event.keyboardModifiers.isCtrlPressed
+        if (mouseOnly && !event.buttons.isPrimaryPressed && !ctrlClick) continue
+        val down = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }
+            ?: continue
+        return down
+    }
+}
 
 /**
  * Zero-touch-slop variant of `awaitDragOrCancellation` that returns null as

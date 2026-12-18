@@ -335,4 +335,5 @@ class AlignmentTest {
         )
         assertOffsetNear(Offset.Zero, bottomSnap.parentPointerCorrection)
     }
+
 }
