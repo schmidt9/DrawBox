@@ -452,6 +452,30 @@ class SelectionReducerTest {
     }
 
     @Test
+    fun finalizeArrowBindingsWithoutBindingsDetachesAndKeepsEndpoints() {
+        val box = rect("a", 0f, 0f, 100f, 100f)
+        val arrow = Element.Shape(
+            id = "arr",
+            shapeType = ShapeType.ARROW,
+            points = listOf(Offset(40f, 40f), Offset(240f, 240f)),
+            strokeColor = Color.Red,
+            strokeWidth = 4f,
+            startBinding = "a",
+            endBinding = "a",
+        )
+        val state = State(elements = listOf(box, arrow))
+        val out = reducer.reduce(
+            state,
+            Intent.FinalizeArrowBindings("arr", allowBindings = false),
+        )
+        val updated = out.elements.first { it.id == "arr" } as Element.Shape
+        assertEquals(null, updated.startBinding)
+        assertEquals(null, updated.endBinding)
+        assertEquals(Offset(40f, 40f), updated.points[0])
+        assertEquals(Offset(240f, 240f), updated.points[1])
+    }
+
+    @Test
     fun finalizeArrowBindsOnNearMissAndSnapsToBoundary() {
         // User drops the arrow end ~12 world-px outside the right edge of a
         // rectangle. That's inside the binding tolerance, so the arrow should

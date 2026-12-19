@@ -1250,20 +1250,41 @@ class UseCase {
     fun finalizeArrowBindings(
         elements: List<Element>,
         arrowId: String,
-    ): List<Element> = finalizeArrowInScope(elements, arrowId)
+        allowBindings: Boolean = true,
+    ): List<Element> = finalizeArrowInScope(elements, arrowId, allowBindings)
 
-    private fun finalizeArrowInScope(scope: List<Element>, arrowId: String): List<Element> {
+    private fun finalizeArrowInScope(
+        scope: List<Element>,
+        arrowId: String,
+        allowBindings: Boolean = true,
+    ): List<Element> {
         val target = scope.firstOrNull { it.id == arrowId } as? Element.Shape
         if (target == null) {
             return scope.map { element ->
                 if (element is Element.Group) {
-                    element.copy(children = finalizeArrowInScope(element.children, arrowId))
+                    element.copy(
+                        children = finalizeArrowInScope(element.children, arrowId, allowBindings),
+                    )
                 } else {
                     element
                 }
             }
         }
         if (target.shapeType != ShapeType.ARROW || target.points.size < 2) return scope
+        if (!allowBindings) {
+            // Precision drags keep the endpoints exactly where the pointer
+            // released them and detach any previous connector binding.
+            return scope.map { element ->
+                if (element.id == arrowId) {
+                    (element as Element.Shape).copy(
+                        startBinding = null,
+                        endBinding = null,
+                    ).touched()
+                } else {
+                    element
+                }
+            }
+        }
         val candidates = scope
             .asSequence()
             .filterIsInstance<Element.Shape>()

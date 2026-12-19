@@ -534,7 +534,10 @@ sealed class Intent {
      * BeginTransform for an endpoint drag), so this intent is the tail of an
      * existing transaction and an extra snapshot would double-count the undo.
      */
-    data class FinalizeArrowBindings(val id: String) : Intent()
+    data class FinalizeArrowBindings(
+        val id: String,
+        val allowBindings: Boolean = true,
+    ) : Intent()
 
     /** Replace the stroke color of every selected element. Snapshots history. */
     data class SetSelectedStrokeColor(val color: Color) : Intent()

@@ -81,6 +81,27 @@ class DrawingSnapTest {
     }
 
     @Test
+    fun precisionModeReturnsTheRawPointWithoutAnySnapping() {
+        val raw = Offset(101f, 102f)
+        val result = snapPointer(
+            rawPoint = raw,
+            anchor = Offset.Zero,
+            targets = listOf(Rect(95f, 0f, 105f, 200f)),
+            vertices = listOf(Offset(100f, 100f)),
+            threshold = 20f,
+            mergeEpsilon = 0.5f,
+            gridStep = 10f,
+            snapOrthogonal = true,
+            snapDiagonals = true,
+            snapEnabled = false,
+        )
+        assertEquals(raw, result.point)
+        assertEquals(null, result.vertex)
+        assertEquals(null, result.orthogonalAxis)
+        assertEquals(emptyList(), result.guides)
+    }
+
+    @Test
     fun orientationSnapUsesTheSameDistanceBudgetAsShapeAlignment() {
         // A long segment stays unsnapped when the pointer is moved further
         // than the shared 6-unit budget, even though the angle is tiny.

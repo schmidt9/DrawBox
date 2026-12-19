@@ -704,7 +704,11 @@ class Reducer(
             // second snapshot here would split a single user action across two
             // undo entries.
             elements = useCase.propagateBindings(
-                useCase.finalizeArrowBindings(state.elements, intent.id),
+                useCase.finalizeArrowBindings(
+                    state.elements,
+                    intent.id,
+                    intent.allowBindings,
+                ),
             ),
         )
         is Intent.SetSelectedStrokeColor -> {

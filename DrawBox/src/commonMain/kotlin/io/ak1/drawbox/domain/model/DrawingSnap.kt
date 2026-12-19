@@ -102,7 +102,9 @@ internal fun snapPointer(
     snapOrthogonal: Boolean = false,
     snapDiagonals: Boolean = false,
     gridRelativeToAnchor: Boolean = true,
+    snapEnabled: Boolean = true,
 ): PointerSnapResult {
+    if (!snapEnabled) return PointerSnapResult(point = rawPoint)
     nearestSnapVertex(rawPoint, vertices, threshold)?.let { vertex ->
         return PointerSnapResult(point = vertex, vertex = vertex)
     }
