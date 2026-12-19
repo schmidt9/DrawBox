@@ -1540,9 +1540,17 @@ fun DrawBox(
                                                 null
                                             },
                                             snapOrthogonal = true,
+                                            snapDiagonals = true,
                                         )
                                         dimensionSnapMarker = snap.vertex
                                         alignmentGuides = snap.guides
+                                        directionGuides = listOfNotNull(
+                                            orientationAlignmentGuide(
+                                                start = snap.point,
+                                                end = fixedWorld,
+                                                visibleWorld = visibleWorldRect(s.viewport, size),
+                                            ),
+                                        )
                                         val local = s.elements.pointerInElementParentFrame(
                                             i.elementId, snap.point,
                                         )
@@ -1568,9 +1576,17 @@ fun DrawBox(
                                                 null
                                             },
                                             snapOrthogonal = true,
+                                            snapDiagonals = true,
                                         )
                                         dimensionSnapMarker = snap.vertex
                                         alignmentGuides = snap.guides
+                                        directionGuides = listOfNotNull(
+                                            orientationAlignmentGuide(
+                                                start = fixedWorld,
+                                                end = snap.point,
+                                                visibleWorld = visibleWorldRect(s.viewport, size),
+                                            ),
+                                        )
                                         val local = s.elements.pointerInElementParentFrame(
                                             i.elementId, snap.point,
                                         )
@@ -1869,9 +1885,10 @@ fun DrawBox(
                             latestOnIntent(Intent.UpdateLatestPolygonPoint(snap.point))
                         }
                         Mode.DIMENSION -> {
+                            val dimensionStart = dimensionDraft?.start
                             val snap = snapPointer(
                                 rawPoint = world,
-                                anchor = dimensionDraft?.start,
+                                anchor = dimensionStart,
                                 targets = dimensionAlignmentTargets,
                                 vertices = dimensionSnapTargets,
                                 threshold = alignmentSnapThresholdPx / s.viewport.scale,
@@ -1882,10 +1899,22 @@ fun DrawBox(
                                     null
                                 },
                                 snapOrthogonal = true,
+                                snapDiagonals = true,
                             )
                             dimensionDraft = dimensionDraft?.copy(end = snap.point)
                             dimensionSnapMarker = snap.vertex
                             alignmentGuides = snap.guides
+                            directionGuides = if (dimensionStart != null) {
+                                listOfNotNull(
+                                    orientationAlignmentGuide(
+                                        start = dimensionStart,
+                                        end = snap.point,
+                                        visibleWorld = visibleWorldRect(s.viewport, size),
+                                    ),
+                                )
+                            } else {
+                                emptyList()
+                            }
                         }
                         else -> modeShapeType(s.effectiveMode)?.let { shapeType ->
                             val lineLike = shapeType == ShapeType.LINE ||

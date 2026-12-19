@@ -12,20 +12,20 @@ class DrawingSnapTest {
     @Test
     fun orthogonalSnapLocksHorizontalAndVerticalAxes() {
         val anchor = Offset.Zero
-        val horizontal = snapOrthogonal(anchor, Offset(100f, 4f))
+        val horizontal = snapOrthogonal(anchor, Offset(100f, 4f), maxSnapDistance = 6f)
         assertNotNull(horizontal)
         assertEquals(OrthogonalAxis.Horizontal, horizontal.axis)
         assertEquals(Offset(100f, 0f), horizontal.point)
 
-        val reverse = snapOrthogonal(anchor, Offset(-100f, -4f))
+        val reverse = snapOrthogonal(anchor, Offset(-100f, -4f), maxSnapDistance = 6f)
         assertEquals(OrthogonalAxis.Horizontal, reverse?.axis)
 
-        val vertical = snapOrthogonal(anchor, Offset(3f, 100f))
+        val vertical = snapOrthogonal(anchor, Offset(3f, 100f), maxSnapDistance = 6f)
         assertNotNull(vertical)
         assertEquals(OrthogonalAxis.Vertical, vertical.axis)
         assertEquals(Offset(0f, 100f), vertical.point)
 
-        assertNull(snapOrthogonal(anchor, Offset(100f, 20f)))
+        assertNull(snapOrthogonal(anchor, Offset(100f, 20f), maxSnapDistance = 6f))
     }
 
     @Test
@@ -81,10 +81,32 @@ class DrawingSnapTest {
     }
 
     @Test
+    fun orientationSnapUsesTheSameDistanceBudgetAsShapeAlignment() {
+        // A long segment stays unsnapped when the pointer is moved further
+        // than the shared 6-unit budget, even though the angle is tiny.
+        assertNull(
+            snapOrthogonal(
+                anchor = Offset.Zero,
+                pointer = Offset(1000f, 7f),
+                maxSnapDistance = 6f,
+            ),
+        )
+        assertEquals(
+            Offset(1000f, 0f),
+            snapOrthogonal(
+                anchor = Offset.Zero,
+                pointer = Offset(1000f, 6f),
+                maxSnapDistance = 6f,
+            )?.point,
+        )
+    }
+
+    @Test
     fun diagonalSnapCoversAllMultiplesOf45Degrees() {
         val diagonal = snapOrthogonal(
             anchor = Offset.Zero,
             pointer = Offset(100f, 102f),
+            maxSnapDistance = 6f,
             includeDiagonals = true,
         )
         assertNotNull(diagonal)
@@ -96,6 +118,7 @@ class DrawingSnapTest {
             snapOrthogonal(
                 anchor = Offset.Zero,
                 pointer = Offset(100f, 102f),
+                maxSnapDistance = 6f,
                 includeDiagonals = false,
             ),
         )

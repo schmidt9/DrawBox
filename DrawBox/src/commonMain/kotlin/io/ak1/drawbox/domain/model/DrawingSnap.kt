@@ -32,8 +32,9 @@ internal data class OrthogonalSnap(
 internal fun snapOrthogonal(
     anchor: Offset,
     pointer: Offset,
-    maxAngleDegrees: Float = ORTHOGONAL_ANGLE_SNAP_DEGREES,
+    maxSnapDistance: Float,
     includeDiagonals: Boolean = false,
+    maxAngleDegrees: Float = ORTHOGONAL_ANGLE_SNAP_DEGREES,
 ): OrthogonalSnap? {
     val dx = pointer.x - anchor.x
     val dy = pointer.y - anchor.y
@@ -57,6 +58,12 @@ internal fun snapOrthogonal(
         OrthogonalAxis.Vertical -> Offset(anchor.x, pointer.y)
         OrthogonalAxis.Diagonal -> anchor + direction * along
     }
+    // Keep the snap delta within the same screen-space distance budget as
+    // alignment snapping to other shapes. The angle cap only prevents tiny
+    // segments from snapping from far-away angles.
+    val dxSnap = pointer.x - point.x
+    val dySnap = pointer.y - point.y
+    if (sqrt(dxSnap * dxSnap + dySnap * dySnap) > maxSnapDistance) return null
     return OrthogonalSnap(
         axis = axis,
         point = point,
@@ -101,7 +108,12 @@ internal fun snapPointer(
     }
 
     val ortho = if (snapOrthogonal && anchor != null) {
-        snapOrthogonal(anchor, rawPoint, includeDiagonals = snapDiagonals)
+        snapOrthogonal(
+            anchor = anchor,
+            pointer = rawPoint,
+            maxSnapDistance = threshold,
+            includeDiagonals = snapDiagonals,
+        )
     } else {
         null
     }
