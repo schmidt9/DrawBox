@@ -597,7 +597,7 @@ fun DrawBox(
                             event.changes.forEach { it.consume() }
                         } else if (rightPressPos != null && contextClicked) {
                             if (change != null &&
-                                (change.position - rightPressPos!!).getDistance() > rightClickSlopPx
+                                (change.position - rightPressPos).getDistance() > rightClickSlopPx
                             ) {
                                 rightDragged = true
                             }
@@ -606,7 +606,7 @@ fun DrawBox(
                             val releasePos = rightPressPos
                             rightPressPos = null
                             event.changes.forEach { it.consume() }
-                            if (!rightDragged && releasePos != null) {
+                            if (!rightDragged) {
                                 val s = latestState
                                 if (s.effectiveMode == Mode.SELECT) {
                                     val world = s.viewport.screenToWorld(releasePos)

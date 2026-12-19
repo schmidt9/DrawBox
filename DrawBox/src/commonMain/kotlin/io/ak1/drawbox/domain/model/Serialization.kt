@@ -1,17 +1,14 @@
-@file:OptIn(ExperimentalEncodingApi::class)
-
 package io.ak1.drawbox.domain.model
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.io.encoding.Base64
 
 /**
  * Host-supplied storage for image bytes when documents are serialized with
@@ -27,7 +24,7 @@ interface ImageResourceCodec {
 }
 
 /** Thrown when a document references image bytes the supplied codec cannot resolve. */
-class ImageResourceMissingException(val ref: String) :
+class ImageResourceMissingException(ref: String) :
     IllegalArgumentException("Image resource \"$ref\" is missing.")
 
 fun Color.toHexString(): String {
@@ -560,14 +557,14 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
             if (pts.size >= 2) pts.last().x - pts.first().x else 240f
         }
         val baseStyle = TextBlockStyle(
-            fontFamilyKey = fontFamilyKey ?: io.ak1.drawbox.domain.model.DEFAULT_FONT_FAMILY_KEY,
+            fontFamilyKey = fontFamilyKey ?: DEFAULT_FONT_FAMILY_KEY,
             fontSize = resolvedFontSize,
             bold = bold == true,
             italic = italic == true,
             alignment = when (alignment) {
-                "CENTER" -> io.ak1.drawbox.domain.model.TextAlignment.CENTER
-                "RIGHT" -> io.ak1.drawbox.domain.model.TextAlignment.RIGHT
-                else -> io.ak1.drawbox.domain.model.TextAlignment.LEFT
+                "CENTER" -> TextAlignment.CENTER
+                "RIGHT" -> TextAlignment.RIGHT
+                else -> TextAlignment.LEFT
             },
             lineHeightMultiplier = lineHeightMultiplier,
         )
@@ -584,8 +581,8 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
         }
         val parsedTextFrame = if (hasTextFrame) {
             TextFrame(
-                top = textFrameTop!!,
-                height = textFrameHeight!!,
+                top = textFrameTop,
+                height = textFrameHeight,
                 verticalAlignment = parsedVerticalAlignment,
                 userSized = textFrameUserSized == true,
             )
@@ -990,7 +987,7 @@ object DrawingSerializer {
 }
 
 /**
- * One page of a multi-page drawing document: an identity/name pair plus the
+ * One page of a multipage drawing document: an identity/name pair plus the
  * same background + elements payload a single-page drawing uses.
  */
 data class PagePayLoad(
@@ -1007,7 +1004,7 @@ data class PagePayLoad(
     val viewport: Viewport? = null,
 )
 
-/** A multi-page document plus the page the editor should open. */
+/** A multipage document plus the page the editor should open. */
 data class PagesPayLoad(
     val activePageId: String,
     val pages: List<PagePayLoad>,
@@ -1097,7 +1094,7 @@ private fun SerializableViewport.toViewportOrNull(): Viewport? {
 }
 
 /**
- * JSON codec for multi-page documents. Reuses the element wire format of
+ * JSON codec for multipage documents. Reuses the element wire format of
  * [DrawingSerializer]; old single-page JSON is intentionally not supported and
  * fails to deserialize (the missing `version`/`activePageId`/`pages` fields are
  * required).

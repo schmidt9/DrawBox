@@ -1042,7 +1042,6 @@ private fun snapBoundsDimensions(
                 Rect(anchor.x - width * 0.5f, anchor.y - height, anchor.x + width * 0.5f, anchor.y)
             ResizeHandle.Bottom ->
                 Rect(anchor.x - width * 0.5f, anchor.y, anchor.x + width * 0.5f, anchor.y + height)
-            else -> constrained
         }
     }
 

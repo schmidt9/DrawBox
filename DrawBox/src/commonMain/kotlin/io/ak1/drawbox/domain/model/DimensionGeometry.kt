@@ -283,7 +283,7 @@ fun Element.Dimension.hitTestDimension(
     if (distanceToSegment(point, g.lineStart, g.lineEnd) <= reach) return true
     if (g.legs.any { distanceToSegment(point, it.first, it.second) <= reach }) return true
     if (g.leaderStart != null && g.leaderEnd != null &&
-        distanceToSegment(point, g.leaderStart!!, g.leaderEnd!!) <= reach
+        distanceToSegment(point, g.leaderStart, g.leaderEnd) <= reach
     ) return true
     if (pointInTriangle(point, g.arrowStart[0], g.arrowStart[1], g.arrowStart[2])) return true
     if (pointInTriangle(point, g.arrowEnd[0], g.arrowEnd[1], g.arrowEnd[2])) return true
