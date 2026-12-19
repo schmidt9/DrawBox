@@ -261,6 +261,15 @@ fun DrawBox(
      */
     resizeWidthLabel: String = "w",
     resizeHeightLabel: String = "h",
+    /**
+     * Host hook for desktop context-menu behavior. When non-null, a secondary
+     * (right) mouse click in SELECT mode calls this with the canvas-local
+     * screen position and the hit target's id (`null` on empty space). A hit
+     * on an unselected element selects it first; a hit on an already-selected
+     * element keeps the current selection (including a multi-selection). The
+     * right click is consumed so primary-click/drag gestures are unaffected.
+     */
+    onSelectionRightClick: ((screenPosition: Offset, elementId: String?) -> Unit)? = null,
 ) {
     // finalizedLayer: cached display list of "static" elements (everything not
     // currently being mutated). Re-recorded only when the static set OR the
@@ -352,6 +361,7 @@ fun DrawBox(
     val handleHitPx = with(density) { 16.dp.toPx() }
     val rotationOffsetPx = with(density) { 28.dp.toPx() }
     val pickTolerancePx = with(density) { 12.dp.toPx() }
+    val rightClickSlopPx = with(density) { 4.dp.toPx() }
     // A shape dragged smaller than this on screen is discarded on release; a
     // tap or a click with a couple of pixels of jitter otherwise leaves an
     // invisible element behind.
@@ -382,6 +392,7 @@ fun DrawBox(
     val latestOnIntent by rememberUpdatedState(onIntent)
     val latestHiddenIds by rememberUpdatedState(hiddenElementIds)
     val latestSnapRotationAlways by rememberUpdatedState(snapRotationAlways)
+    val latestOnSelectionRightClick by rememberUpdatedState(onSelectionRightClick)
 
     // Ctrl (Cmd on macOS) as reported by the latest pointer event. The pointer
     // observer below records it because detectTapGestures doesn't expose
@@ -506,6 +517,8 @@ fun DrawBox(
             // explicitly refocuses it.
             .pointerInput(focusRequester) {
                 awaitPointerEventScope {
+                    var rightPressPos: Offset? = null
+                    var rightDragged = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         // Track the command modifier on every event, not only
@@ -514,11 +527,50 @@ fun DrawBox(
                         val mods = event.keyboardModifiers
                         commandModifierDown.value =
                             mods.isCtrlPressed || mods.isMetaPressed
-                        if (event.type == PointerEventType.Press) {
-                            event.changes.firstOrNull()?.let { change ->
+                        val change = event.changes.firstOrNull()
+                        // On macOS Ctrl+secondary is Ctrl+click, a primary-like
+                        // gesture handled by the drag/tap detectors, not a
+                        // context-menu click.
+                        val contextClicked =
+                            event.buttons.isSecondaryPressed && !mods.isCtrlPressed
+                        if (event.type == PointerEventType.Press && contextClicked) {
+                            // Secondary mouse button: own the whole gesture so
+                            // primary tap/drag detectors ignore it.
+                            rightPressPos = change?.position
+                            rightDragged = false
+                            event.changes.forEach { it.consume() }
+                        } else if (rightPressPos != null && contextClicked) {
+                            if (change != null &&
+                                (change.position - rightPressPos!!).getDistance() > rightClickSlopPx
+                            ) {
+                                rightDragged = true
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (rightPressPos != null) {
+                            val releasePos = rightPressPos
+                            rightPressPos = null
+                            event.changes.forEach { it.consume() }
+                            if (!rightDragged && releasePos != null) {
+                                val s = latestState
+                                if (s.effectiveMode == Mode.SELECT) {
+                                    val world = s.viewport.screenToWorld(releasePos)
+                                    val tol = pickTolerancePx / s.viewport.scale
+                                    val target = s.hittableElements()
+                                        .resolveTap(s.groupPath, world, tol)
+                                        .target
+                                    if (target != null && target.id !in s.selectedIds) {
+                                        latestOnIntent(Intent.SelectAt(world, tol))
+                                    }
+                                    latestOnSelectionRightClick?.invoke(releasePos, target?.id)
+                                }
+                            }
+                            rightDragged = false
+                        }
+                        if (event.type == PointerEventType.Press && !contextClicked) {
+                            change?.let { down ->
                                 priorPressWorld.value = lastPressWorld.value
                                 lastPressWorld.value =
-                                    latestState.viewport.screenToWorld(change.position)
+                                    latestState.viewport.screenToWorld(down.position)
                             }
                             runCatching { focusRequester.requestFocus() }
                         }
