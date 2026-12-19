@@ -282,6 +282,11 @@ fun DrawBox(
      */
     snapRotationAlways: Boolean = false,
     /**
+     * Master switch for alignment, vertex, orientation, grid and rotation
+     * snapping. Holding Shift while dragging temporarily overrides it off.
+     */
+    alignmentSnapEnabled: Boolean = true,
+    /**
      * Host-supplied text for dimension captions. Keep the same instance while
      * the value is unchanged: a new instance invalidates the static cache and
      * repaints dimensions, which is what a scale or language change needs.
@@ -437,6 +442,7 @@ fun DrawBox(
     val latestOnIntent by rememberUpdatedState(onIntent)
     val latestHiddenIds by rememberUpdatedState(hiddenElementIds)
     val latestSnapRotationAlways by rememberUpdatedState(snapRotationAlways)
+    val latestAlignmentSnapEnabled by rememberUpdatedState(alignmentSnapEnabled)
     val latestOnSelectionRightClick by rememberUpdatedState(onSelectionRightClick)
 
     // Ctrl (Cmd on macOS) as reported by the latest pointer event. The pointer
@@ -882,6 +888,9 @@ fun DrawBox(
                 var drawingAlignmentTargets: List<Rect> = emptyList()
                 var drawingAnchorWorld: Offset? = null
 
+                fun snappingActive(): Boolean =
+                    latestAlignmentSnapEnabled && !shiftModifierDown.value
+
                 // Gesture callbacks are the same logic detectDragGestures used to
                 // drive; they're hoisted to local functions so the custom
                 // awaitEachGesture loop below can start drawing gestures with
@@ -1123,7 +1132,7 @@ fun DrawBox(
                                 } else {
                                     null
                                 },
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             val point = snap.point
                             drawingAnchorWorld = active?.points?.lastOrNull() ?: point
@@ -1159,7 +1168,7 @@ fun DrawBox(
                                 } else {
                                     null
                                 },
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             dimensionSnapMarker = snap.vertex
                             alignmentGuides = snap.guides
@@ -1193,7 +1202,7 @@ fun DrawBox(
                                 } else {
                                     null
                                 },
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             drawingAnchorWorld = snap.point
                             alignmentGuides = snap.guides
@@ -1232,7 +1241,7 @@ fun DrawBox(
                                 latestOnIntent(
                                     Intent.FinalizeArrowBindings(
                                         target.id,
-                                        allowBindings = !shiftModifierDown.value,
+                                        allowBindings = snappingActive(),
                                     ),
                                 )
                             }
@@ -1248,7 +1257,7 @@ fun DrawBox(
                                 latestOnIntent(
                                     Intent.FinalizeArrowBindings(
                                         justDrawn.id,
-                                        allowBindings = !shiftModifierDown.value,
+                                        allowBindings = snappingActive(),
                                     ),
                                 )
                             }
@@ -1337,7 +1346,7 @@ fun DrawBox(
                                 val rawDelta = world - lastWorld
                                 lastWorld = world
                                 val snap = moveSnap
-                                val precision = shiftModifierDown.value
+                                val precision = !snappingActive()
                                 if (snap != null) {
                                     val step = stepMoveSnap(
                                         state = snap,
@@ -1386,7 +1395,7 @@ fun DrawBox(
                                     ).visualAabb()
                                 }
 
-                                val precision = shiftModifierDown.value
+                                val precision = !snappingActive()
                                 var snappedPointer = rawPointer
                                 var guides: List<AlignmentGuide> = emptyList()
                                 var snappedToShape = false
@@ -1448,7 +1457,7 @@ fun DrawBox(
                                 // enables it for the gesture. An off-step
                                 // start (e.g. 37°) rounds to the nearest step
                                 // first, then continues 40°, 45°, …
-                                val snap = !shiftModifierDown.value && (
+                                val snap = snappingActive() && (
                                     latestSnapRotationAlways ||
                                         commandModifierDown.value
                                     )
@@ -1523,7 +1532,7 @@ fun DrawBox(
                                     }
                                 }
 
-                                val precisionMode = shiftModifierDown.value
+                                val precisionMode = !snappingActive()
                                 val gridSnapEnabled = !precisionMode &&
                                     commandModifierDown.value &&
                                     !s.elements.hasRotatedAncestor(i.elementId)
@@ -1563,11 +1572,11 @@ fun DrawBox(
                                             },
                                             snapOrthogonal = true,
                                             snapDiagonals = true,
-                                            snapEnabled = !shiftModifierDown.value,
+                                            snapEnabled = snappingActive(),
                                         )
                                         dimensionSnapMarker = snap.vertex
                                         alignmentGuides = snap.guides
-                                        directionGuides = if (shiftModifierDown.value) {
+                                        directionGuides = if (!snappingActive()) {
                                             emptyList()
                                         } else {
                                             listOfNotNull(
@@ -1604,11 +1613,11 @@ fun DrawBox(
                                             },
                                             snapOrthogonal = true,
                                             snapDiagonals = true,
-                                            snapEnabled = !shiftModifierDown.value,
+                                            snapEnabled = snappingActive(),
                                         )
                                         dimensionSnapMarker = snap.vertex
                                         alignmentGuides = snap.guides
-                                        directionGuides = if (shiftModifierDown.value) {
+                                        directionGuides = if (!snappingActive()) {
                                             emptyList()
                                         } else {
                                             listOfNotNull(
@@ -1836,7 +1845,7 @@ fun DrawBox(
                                         },
                                         snapOrthogonal = true,
                                         snapDiagonals = true,
-                                        snapEnabled = !shiftModifierDown.value,
+                                        snapEnabled = snappingActive(),
                                     )
                                     val segmentStartWorld = if (i.isStart) snap.point else anchorWorld
                                     val segmentEndWorld = if (i.isStart) anchorWorld else snap.point
@@ -1846,7 +1855,7 @@ fun DrawBox(
                                         angleDegrees = metrics.angleDegrees,
                                     )
                                     alignmentGuides = snap.guides
-                                    directionGuides = if (shiftModifierDown.value) {
+                                    directionGuides = if (!snappingActive()) {
                                         emptyList()
                                     } else {
                                         listOfNotNull(
@@ -1922,7 +1931,7 @@ fun DrawBox(
                                 } else {
                                     null
                                 },
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             alignmentGuides = snap.guides
                             dimensionSnapMarker = snap.vertex
@@ -1944,12 +1953,12 @@ fun DrawBox(
                                 },
                                 snapOrthogonal = true,
                                 snapDiagonals = true,
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             dimensionDraft = dimensionDraft?.copy(end = snap.point)
                             dimensionSnapMarker = snap.vertex
                             alignmentGuides = snap.guides
-                            directionGuides = if (!shiftModifierDown.value && dimensionStart != null) {
+                            directionGuides = if (snappingActive() && dimensionStart != null) {
                                 listOfNotNull(
                                     orientationAlignmentGuide(
                                         start = dimensionStart,
@@ -1978,10 +1987,10 @@ fun DrawBox(
                                 },
                                 snapOrthogonal = lineLike,
                                 snapDiagonals = lineLike,
-                                snapEnabled = !shiftModifierDown.value,
+                                snapEnabled = snappingActive(),
                             )
                             alignmentGuides = snap.guides
-                            directionGuides = if (!shiftModifierDown.value &&
+                            directionGuides = if (snappingActive() &&
                                 lineLike && drawingAnchorWorld != null
                             ) {
                                 listOfNotNull(
