@@ -135,6 +135,7 @@ sealed class Intent {
         val color: Color,
         val bold: Boolean = false,
         val italic: Boolean = false,
+        val verticalAlignment: TextVerticalAlignment = TextVerticalAlignment.TOP,
     ) : Intent()
 
     /**
@@ -184,6 +185,16 @@ sealed class Intent {
     /** Replace text alignment on every selected text element. Snapshots history. */
     data class SetSelectedTextAlignment(val alignment: TextAlignment) : Intent()
 
+    /**
+     * Replace vertical alignment on every selected text element as a whole
+     * block (inline runs only override horizontal alignment). Updates any
+     * fixed frame's alignment too, and preserves the choice for a resized
+     * box. Snapshots history.
+     */
+    data class SetSelectedTextVerticalAlignment(
+        val alignment: TextVerticalAlignment,
+    ) : Intent()
+
     /** Replace font family key on every selected text element. Snapshots history. */
     data class SetSelectedFontFamily(val fontFamilyKey: String) : Intent()
 
@@ -205,6 +216,9 @@ sealed class Intent {
 
     /** Default text alignment for future text inserts. Not history-tracked. */
     data class SetTextAlignment(val alignment: TextAlignment) : Intent()
+
+    /** Default vertical text alignment for future text inserts. Not history-tracked. */
+    data class SetTextVerticalAlignment(val alignment: TextVerticalAlignment) : Intent()
 
     /** Default bold for future text inserts. Not history-tracked. */
     data class SetTextBold(val bold: Boolean) : Intent()

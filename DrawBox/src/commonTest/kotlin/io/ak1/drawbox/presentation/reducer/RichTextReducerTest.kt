@@ -173,6 +173,32 @@ class RichTextReducerTest {
     }
 
     @Test
+    fun verticalAlignmentAppliesToSelectionAndDefaultsSurviveToolMemory() {
+        val state = State(
+            elements = listOf(text()),
+            selectedIds = setOf("t"),
+        )
+        val aligned = reducer.reduce(
+            state,
+            Intent.SetSelectedTextVerticalAlignment(TextVerticalAlignment.BOTTOM),
+        )
+        assertEquals(TextVerticalAlignment.BOTTOM, aligned.textElement().verticalAlignment)
+        assertEquals(1, aligned.history.size)
+
+        val defaulted = reducer.reduce(
+            aligned.copy(selectedIds = emptySet()),
+            Intent.SetTextVerticalAlignment(TextVerticalAlignment.MIDDLE),
+        )
+        assertEquals(
+            TextVerticalAlignment.MIDDLE,
+            defaulted.currentItemTextVerticalAlignment,
+        )
+        val away = reducer.reduce(defaulted, Intent.SetMode(Mode.SELECT))
+        val back = reducer.reduce(away, Intent.SetMode(Mode.TEXT))
+        assertEquals(TextVerticalAlignment.MIDDLE, back.currentItemTextVerticalAlignment)
+    }
+
+    @Test
     fun boldAndItalicDefaultsSurviveToolMemory() {
         val state = State(
             mode = Mode.TEXT,

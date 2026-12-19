@@ -318,9 +318,12 @@ class DrawBoxController(
         color: Color = Color.Black,
         bold: Boolean = false,
         italic: Boolean = false,
+        verticalAlignment: io.ak1.drawbox.domain.model.TextVerticalAlignment =
+            io.ak1.drawbox.domain.model.TextVerticalAlignment.TOP,
     ) = onIntent(
         Intent.InsertText(
             text, position, fontSize, fontFamilyKey, alignment, color, bold, italic,
+            verticalAlignment,
         ),
     )
 
@@ -367,6 +370,11 @@ class DrawBoxController(
     fun setSelectionTextAlignment(alignment: io.ak1.drawbox.domain.model.TextAlignment) =
         onIntent(Intent.SetSelectedTextAlignment(alignment))
 
+    /** Set vertical alignment on every selected text element (whole block). */
+    fun setSelectionTextVerticalAlignment(
+        alignment: io.ak1.drawbox.domain.model.TextVerticalAlignment,
+    ) = onIntent(Intent.SetSelectedTextVerticalAlignment(alignment))
+
     /** Set the font family key of every selected text element. */
     fun setSelectionFontFamily(fontFamilyKey: String) =
         onIntent(Intent.SetSelectedFontFamily(fontFamilyKey))
@@ -388,6 +396,11 @@ class DrawBoxController(
     /** Default alignment for the next [Intent.InsertText]. */
     fun setTextAlignment(alignment: io.ak1.drawbox.domain.model.TextAlignment) =
         onIntent(Intent.SetTextAlignment(alignment))
+
+    /** Default vertical alignment for the next [Intent.InsertText]. */
+    fun setTextVerticalAlignment(
+        alignment: io.ak1.drawbox.domain.model.TextVerticalAlignment,
+    ) = onIntent(Intent.SetTextVerticalAlignment(alignment))
 
     /** Default bold for the next [Intent.InsertText]. */
     fun setTextBold(bold: Boolean) = onIntent(Intent.SetTextBold(bold))

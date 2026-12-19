@@ -645,7 +645,7 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
             } else {
                 (measuredHeight * textScale).coerceAtLeast(1f)
             }
-            val alignment = textFrame?.verticalAlignment ?: TextVerticalAlignment.TOP
+            val alignment = effectiveVerticalAlignment
             val frame = TextFrame(
                 top = safeBounds.top,
                 height = safeBounds.height,
@@ -665,6 +665,7 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
                 fontSize = nextFontSize,
                 measuredHeight = nextMeasuredHeight,
                 textFrame = frame,
+                verticalAlignment = alignment,
             ).touched()
         }
         is Element.Shape -> {

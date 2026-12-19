@@ -11,6 +11,7 @@ import io.ak1.drawbox.domain.model.StrokeStyle
 import io.ak1.drawbox.domain.model.TextAlignment
 import io.ak1.drawbox.domain.model.TextRun
 import io.ak1.drawbox.domain.model.TextRunProperty
+import io.ak1.drawbox.domain.model.TextVerticalAlignment
 import io.ak1.drawbox.domain.model.bakedIntoParent
 import io.ak1.drawbox.domain.model.blockStyle
 import io.ak1.drawbox.domain.model.bounds
@@ -19,6 +20,7 @@ import io.ak1.drawbox.domain.model.clearDescendantLayerIds
 import io.ak1.drawbox.domain.model.clearTextRunOverride
 import io.ak1.drawbox.domain.model.connectorAnchor
 import io.ak1.drawbox.domain.model.copyElementLayerId
+import io.ak1.drawbox.domain.model.effectiveVerticalAlignment
 import io.ak1.drawbox.domain.model.elementParentFrameVector
 import io.ak1.drawbox.domain.model.elementWorldAabb
 import io.ak1.drawbox.domain.model.findElementById
@@ -217,6 +219,7 @@ class UseCase {
         color: Color,
         bold: Boolean = false,
         italic: Boolean = false,
+        verticalAlignment: TextVerticalAlignment = TextVerticalAlignment.TOP,
     ): Element.Text {
         val now = Clock.System.now().toEpochMilliseconds()
         // Initial guess: a single-line block at fontSize*1.2 tall. The
@@ -235,6 +238,7 @@ class UseCase {
             modifiedAt = now,
             bold = bold,
             italic = italic,
+            verticalAlignment = verticalAlignment,
         )
     }
 
@@ -273,7 +277,12 @@ class UseCase {
         id: String,
     ): List<Element> = elements.mapElementById(id) { el ->
         if (el is Element.Text && el.textFrame != null) {
-            el.copy(textFrame = null)
+            // Keep the frame's alignment as the text's preference so a later
+            // vertical resize still honors the chosen alignment.
+            el.copy(
+                verticalAlignment = el.effectiveVerticalAlignment,
+                textFrame = null,
+            )
         } else {
             el
         }
@@ -342,6 +351,34 @@ class UseCase {
             el.copy(alignment = alignment).clearingOverride(TextRunProperty.ALIGNMENT).touched()
         } else {
             el
+        }
+    }
+
+    /**
+     * Set vertical alignment on every selected [Element.Text], applying to the
+     * whole block. A framed text updates its frame alignment and repositions
+     * the glyph block immediately; unframed text remembers the choice for the
+     * next vertical resize.
+     */
+    fun setSelectedTextVerticalAlignment(
+        elements: List<Element>,
+        ids: Set<String>,
+        alignment: TextVerticalAlignment,
+    ): List<Element> = applyStyleToSelection(elements, ids) { el ->
+        if (el is Element.Text) el.withVerticalAlignment(alignment).touched() else el
+    }
+
+    private fun Element.Text.withVerticalAlignment(
+        alignment: TextVerticalAlignment,
+    ): Element.Text {
+        val next = copy(
+            verticalAlignment = alignment,
+            textFrame = textFrame?.copy(verticalAlignment = alignment),
+        )
+        return if (next.textFrame != null) {
+            next.copy(topLeft = next.framedTopLeft(next.measuredHeight))
+        } else {
+            next
         }
     }
 

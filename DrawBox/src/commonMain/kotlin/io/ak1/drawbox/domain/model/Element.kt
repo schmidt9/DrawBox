@@ -70,6 +70,15 @@ data class TextFrame(
  * block [layoutHeight] pixels tall. Without a frame this is the stored
  * [Element.Text.topLeft].
  */
+/**
+ * Effective vertical alignment of a text block: a frame's alignment is
+ * authoritative for framed text (Visio import and resized boxes), otherwise
+ * the text's own choice applies. The box height equals the text height for an
+ * unframed block, so the choice becomes visible once the box is taller.
+ */
+val Element.Text.effectiveVerticalAlignment: TextVerticalAlignment
+    get() = textFrame?.verticalAlignment ?: verticalAlignment
+
 fun Element.Text.framedTopLeft(layoutHeight: Float = measuredHeight): Offset {
     val frame = textFrame ?: return topLeft
     val y = when (frame.verticalAlignment) {
@@ -462,6 +471,14 @@ sealed class Element {
          */
         val borderColor: Color? = null,
         val borderWidth: Float = 1f,
+        /**
+         * Vertical placement of the glyph block inside the text box. TOP is
+         * the natural default for unframed text; a resized or imported
+         * [textFrame] carries its own alignment, which wins while present
+         * ([effectiveVerticalAlignment]). Persisted through the shared
+         * `textVerticalAlignment` wire field.
+         */
+        val verticalAlignment: TextVerticalAlignment = TextVerticalAlignment.TOP,
     ) : Element()
 
     data class Shape(

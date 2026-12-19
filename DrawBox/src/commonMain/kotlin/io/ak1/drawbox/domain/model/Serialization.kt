@@ -420,7 +420,10 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         lineHeightMultiplier = lineHeightMultiplier,
         textFrameTop = textFrame?.top,
         textFrameHeight = textFrame?.height,
-        textVerticalAlignment = textFrame?.verticalAlignment?.name,
+        // Shared wire slot: framed text stores its frame alignment; unframed
+        // text stores a non-TOP preference (TOP is the implicit default).
+        textVerticalAlignment = (textFrame?.verticalAlignment
+            ?: verticalAlignment.takeIf { it != TextVerticalAlignment.TOP })?.name,
         textFrameUserSized = textFrame?.userSized?.takeIf { it },
         fillColor = backgroundColor?.toHexString(),
         borderColor = borderColor?.toHexString(),
@@ -538,6 +541,27 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
             },
             lineHeightMultiplier = lineHeightMultiplier,
         )
+        val hasTextFrame = textFrameTop != null && textFrameHeight != null &&
+            textFrameTop.isFinite() && textFrameHeight.isFinite() &&
+            textFrameHeight > 0f
+        // Legacy framed documents without an alignment defaulted to MIDDLE;
+        // unframed text naturally defaults to TOP.
+        val parsedVerticalAlignment = when (textVerticalAlignment) {
+            "TOP" -> TextVerticalAlignment.TOP
+            "MIDDLE" -> TextVerticalAlignment.MIDDLE
+            "BOTTOM" -> TextVerticalAlignment.BOTTOM
+            else -> if (hasTextFrame) TextVerticalAlignment.MIDDLE else TextVerticalAlignment.TOP
+        }
+        val parsedTextFrame = if (hasTextFrame) {
+            TextFrame(
+                top = textFrameTop!!,
+                height = textFrameHeight!!,
+                verticalAlignment = parsedVerticalAlignment,
+                userSized = textFrameUserSized == true,
+            )
+        } else {
+            null
+        }
         Element.Text(
             id = id,
             text = resolvedText,
@@ -568,23 +592,8 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
                 base = baseStyle,
             ),
             lineHeightMultiplier = lineHeightMultiplier,
-            textFrame = if (textFrameTop != null && textFrameHeight != null &&
-                textFrameTop.isFinite() && textFrameHeight.isFinite() &&
-                textFrameHeight > 0f
-            ) {
-                TextFrame(
-                    top = textFrameTop,
-                    height = textFrameHeight,
-                    verticalAlignment = when (textVerticalAlignment) {
-                        "TOP" -> TextVerticalAlignment.TOP
-                        "BOTTOM" -> TextVerticalAlignment.BOTTOM
-                        else -> TextVerticalAlignment.MIDDLE
-                    },
-                    userSized = textFrameUserSized == true,
-                )
-            } else {
-                null
-            },
+            textFrame = parsedTextFrame,
+            verticalAlignment = parsedVerticalAlignment,
             backgroundColor = fillColor?.toColor(),
             borderColor = borderColor?.toColor(),
             borderWidth = borderWidth?.takeIf { it.isFinite() && it > 0f } ?: 1f,

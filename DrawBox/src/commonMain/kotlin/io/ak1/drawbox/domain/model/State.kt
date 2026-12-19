@@ -78,6 +78,7 @@ data class ToolSettings(
     val textAlignment: TextAlignment,
     val textBold: Boolean = false,
     val textItalic: Boolean = false,
+    val textVerticalAlignment: TextVerticalAlignment = TextVerticalAlignment.TOP,
 )
 
 /** Modes that carry meaningful per-tool style. Utility modes are excluded. */
@@ -213,6 +214,11 @@ data class State(
      * [Intent.SetTextAlignment].
      */
     val currentItemTextAlignment: TextAlignment = TextAlignment.LEFT,
+    /**
+     * Default vertical alignment for new text elements; see
+     * [Intent.SetTextVerticalAlignment].
+     */
+    val currentItemTextVerticalAlignment: TextVerticalAlignment = TextVerticalAlignment.TOP,
     /** Default weight for new text elements; see [Intent.SetTextBold]. */
     val currentItemTextBold: Boolean = false,
     /** Default style for new text elements; see [Intent.SetTextItalic]. */

@@ -107,6 +107,7 @@ class Reducer(
                         color = state.strokeColor,
                         bold = state.currentItemTextBold,
                         italic = state.currentItemTextItalic,
+                        verticalAlignment = state.currentItemTextVerticalAlignment,
                     ),
                 ).copy(selectedIds = emptySet(), selectionOrder = emptyList())
             }
@@ -138,6 +139,14 @@ class Reducer(
             if (state.selectedIds.isEmpty()) state
             else state.snapshot().copy(
                 elements = useCase.setSelectedTextAlignment(
+                    state.elements, state.selectedIds, intent.alignment,
+                ),
+            )
+        }
+        is Intent.SetSelectedTextVerticalAlignment -> {
+            if (state.selectedIds.isEmpty()) state
+            else state.snapshot().copy(
+                elements = useCase.setSelectedTextVerticalAlignment(
                     state.elements, state.selectedIds, intent.alignment,
                 ),
             )
@@ -292,6 +301,8 @@ class Reducer(
         is Intent.SetFontSize -> state.copy(currentItemFontSize = intent.size)
         is Intent.SetFontFamily -> state.copy(currentItemFontFamilyKey = intent.fontFamilyKey)
         is Intent.SetTextAlignment -> state.copy(currentItemTextAlignment = intent.alignment)
+        is Intent.SetTextVerticalAlignment ->
+            state.copy(currentItemTextVerticalAlignment = intent.alignment)
         is Intent.SetTextBold -> state.copy(currentItemTextBold = intent.bold)
         is Intent.SetTextItalic -> state.copy(currentItemTextItalic = intent.italic)
         is Intent.SetOpacity -> state.copy(opacity = intent.opacity)
@@ -315,6 +326,7 @@ class Reducer(
                 textAlignment = state.currentItemTextAlignment,
                 textBold = state.currentItemTextBold,
                 textItalic = state.currentItemTextItalic,
+                textVerticalAlignment = state.currentItemTextVerticalAlignment,
             )
             val nextMemory = if (outgoingMode.persistsSettings())
                 state.toolMemory + (outgoingMode to snapshot)
@@ -354,6 +366,8 @@ class Reducer(
                 currentItemFontSize = restored?.fontSize ?: state.currentItemFontSize,
                 currentItemFontFamilyKey = restored?.fontFamilyKey ?: state.currentItemFontFamilyKey,
                 currentItemTextAlignment = restored?.textAlignment ?: state.currentItemTextAlignment,
+                currentItemTextVerticalAlignment = restored?.textVerticalAlignment
+                    ?: state.currentItemTextVerticalAlignment,
                 currentItemTextBold = restored?.textBold ?: state.currentItemTextBold,
                 currentItemTextItalic = restored?.textItalic ?: state.currentItemTextItalic,
             )
@@ -1025,6 +1039,7 @@ class Reducer(
             intent.color,
             bold = intent.bold,
             italic = intent.italic,
+            verticalAlignment = intent.verticalAlignment,
         )
         return state.snapshot().copy(
             elements = useCase.addElement(newText, state.elements),

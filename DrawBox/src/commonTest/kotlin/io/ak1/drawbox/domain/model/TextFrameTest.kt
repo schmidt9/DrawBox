@@ -132,6 +132,71 @@ class TextFrameTest {
     }
 
     @Test
+    fun changingVerticalAlignmentRepositionsFramedTextAndUpdatesFrame() {
+        val framed = framedText(
+            TextFrame(100f, 80f, TextVerticalAlignment.MIDDLE, userSized = true),
+        )
+        val bottom = assertIs<Element.Text>(
+            UseCase().setSelectedTextVerticalAlignment(
+                listOf(framed), setOf("t"), TextVerticalAlignment.BOTTOM,
+            ).single(),
+        )
+        assertEquals(TextVerticalAlignment.BOTTOM, bottom.verticalAlignment)
+        assertEquals(TextVerticalAlignment.BOTTOM, bottom.textFrame?.verticalAlignment)
+        assertEquals(132f, bottom.topLeft.y)
+
+        val top = assertIs<Element.Text>(
+            UseCase().setSelectedTextVerticalAlignment(
+                listOf(bottom), setOf("t"), TextVerticalAlignment.TOP,
+            ).single(),
+        )
+        assertEquals(100f, top.topLeft.y)
+    }
+
+    @Test
+    fun verticalAlignmentSurvivesResizeAndEditAndSerialization() {
+        val plain = framedText(null)
+        val aligned = assertIs<Element.Text>(
+            UseCase().setSelectedTextVerticalAlignment(
+                listOf(plain), setOf("t"), TextVerticalAlignment.BOTTOM,
+            ).single(),
+        )
+        assertNull(aligned.textFrame)
+        assertEquals(TextVerticalAlignment.BOTTOM, aligned.effectiveVerticalAlignment)
+
+        val resized = assertIs<Element.Text>(
+            aligned.withBounds(Rect(10f, 100f, 110f, 180f)),
+        )
+        assertEquals(TextVerticalAlignment.BOTTOM, resized.textFrame?.verticalAlignment)
+        assertEquals(132f, resized.topLeft.y)
+        assertEquals(Rect(10f, 100f, 110f, 180f), resized.bounds())
+
+        val fitted = assertIs<Element.Text>(
+            UseCase().fitTextHeight(listOf(resized), "t").single(),
+        )
+        assertNull(fitted.textFrame)
+        assertEquals(TextVerticalAlignment.BOTTOM, fitted.verticalAlignment)
+
+        val json = PagesDrawingSerializer.serialize(
+            PagesPayLoad(
+                activePageId = "p1",
+                pages = listOf(
+                    PagePayLoad(
+                        id = "p1",
+                        name = "Page 1",
+                        bgColor = Color.White,
+                        elements = listOf(fitted),
+                    ),
+                ),
+            ),
+        )
+        val loaded = PagesDrawingSerializer.deserialize(json)
+            .pages.single().elements.single()
+        val restored = assertIs<Element.Text>(loaded)
+        assertEquals(TextVerticalAlignment.BOTTOM, restored.verticalAlignment)
+    }
+
+    @Test
     fun userSizedFrameSurvivesSerialization() {
         val frame = TextFrame(
             top = 100f,

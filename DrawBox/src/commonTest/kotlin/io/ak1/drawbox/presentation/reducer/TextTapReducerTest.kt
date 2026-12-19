@@ -8,6 +8,7 @@ import io.ak1.drawbox.domain.model.Layer
 import io.ak1.drawbox.domain.model.Mode
 import io.ak1.drawbox.domain.model.State
 import io.ak1.drawbox.domain.model.TextAlignment
+import io.ak1.drawbox.domain.model.TextVerticalAlignment
 import io.ak1.drawbox.domain.usecase.UseCase
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,6 +67,7 @@ class TextTapReducerTest {
             currentItemFontSize = 33f,
             currentItemFontFamilyKey = "serif",
             currentItemTextAlignment = TextAlignment.CENTER,
+            currentItemTextVerticalAlignment = TextVerticalAlignment.BOTTOM,
         )
 
         val out = reducer.reduce(state, Intent.TapTextAt(Offset(200f, 300f), tolerance = 8f))
@@ -76,6 +78,7 @@ class TextTapReducerTest {
         assertEquals(33f, inserted.fontSize)
         assertEquals("serif", inserted.fontFamilyKey)
         assertEquals(TextAlignment.CENTER, inserted.alignment)
+        assertEquals(TextVerticalAlignment.BOTTOM, inserted.verticalAlignment)
         assertEquals(Color.Green, inserted.color)
         assertEquals(2, out.elements.size)
         assertEquals(1, out.history.size)
