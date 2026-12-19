@@ -7,7 +7,9 @@ import io.ak1.drawbox.domain.model.Intent
 import io.ak1.drawbox.domain.model.Mode
 import io.ak1.drawbox.domain.model.State
 import io.ak1.drawbox.domain.model.TextAlignment
+import io.ak1.drawbox.domain.model.TextFrame
 import io.ak1.drawbox.domain.model.TextRun
+import io.ak1.drawbox.domain.model.TextVerticalAlignment
 import io.ak1.drawbox.domain.usecase.UseCase
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -123,6 +125,25 @@ class RichTextReducerTest {
         assertEquals("xy", text.text)
         assertEquals(listOf(TextRun(0, 1, bold = true)), text.runs)
         assertEquals(1, out.history.size)
+    }
+
+    @Test
+    fun fitTextHeightDropsAUserSizedFrameWithoutHistory() {
+        val framed = text().copy(
+            textFrame = TextFrame(
+                top = 0f,
+                height = 120f,
+                verticalAlignment = TextVerticalAlignment.TOP,
+                userSized = true,
+            ),
+        )
+        val state = State(elements = listOf(framed))
+
+        val out = reducer.reduce(state, Intent.FitTextHeight("t"))
+
+        val fitted = out.textElement()
+        assertEquals(null, fitted.textFrame)
+        assertEquals(0, out.history.size)
     }
 
     @Test

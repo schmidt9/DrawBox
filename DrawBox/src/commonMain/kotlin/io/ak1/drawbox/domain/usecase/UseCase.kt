@@ -264,6 +264,22 @@ class UseCase {
     }
 
     /**
+     * Drop a text element's fixed frame so its box height fits the measured
+     * text again. Used when inline editing starts; the stored [Element.Text.topLeft]
+     * already points at the laid-out block, so only the frame is removed.
+     */
+    fun fitTextHeight(
+        elements: List<Element>,
+        id: String,
+    ): List<Element> = elements.mapElementById(id) { el ->
+        if (el is Element.Text && el.textFrame != null) {
+            el.copy(textFrame = null)
+        } else {
+            el
+        }
+    }
+
+    /**
      * Replace the [text] field of a single [Element.Text]. Existing run
      * overrides are remapped through the edit so offsets stay valid (plain-text
      * embedders can keep using this). Snapshots history.

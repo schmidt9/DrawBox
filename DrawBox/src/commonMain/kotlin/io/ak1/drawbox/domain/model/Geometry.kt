@@ -33,7 +33,7 @@ fun Element.bounds(): Rect = when (this) {
             children.map { it.visualAabb() }.reduce { acc, r -> acc.union(r) }
         }
     }
-    is Element.Text -> if (hasTextBoxPaint()) {
+    is Element.Text -> if (hasTextBoxPaint() || textFrame?.userSized == true) {
         textBoxBounds()
     } else {
         Rect(
@@ -580,8 +580,8 @@ fun Element.translate(delta: Offset): Element = when (this) {
  * horizontally. A height-only resize leaves the font alone. The rule is stable
  * under repeated edge resizes — shrinking and then re-enlarging the same edge
  * restores the original font. Resizing a standalone text still keeps its font
- * size (resize edits the wrap box only). Stroke widths and path sample widths
- * are never scaled.
+ * size (resize edits the box frame and wrap width). Stroke widths and path
+ * sample widths are never scaled.
  */
 fun Element.withBounds(newBounds: Rect): Element {
     // A group's own resize scales every text inside it; the factor is computed
@@ -627,30 +627,46 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
                 },
             ).touched()
         }
-        // Resize for text only honors the X extents (topLeft.x + wrapWidth)
-        // and the topLeft.y. Bottom-edge drags are silently ignored — the
-        // renderer owns measuredHeight and will refresh it on the next
-        // layout pass via Intent.SyncTextMeasuredHeight. This makes vertical
-        // handles a visual no-op, matching the behavior in tldraw / Figma.
-        // The one exception is text inside a resized group: [textScale] keeps
-        // the label proportional to the scaled diagram.
-        is Element.Text -> copy(
-            topLeft = safeBounds.topLeft,
-            wrapWidth = safeBounds.width,
-            fontSize = if (textScale == 1f) {
+        // A standalone text resize edits both extents: width via wrapWidth and
+        // height via a user-sized frame. The frame keeps its vertical alignment
+        // (TOP for unframed text, the imported alignment for framed text), so
+        // the glyph block stays anchored while the box around it is resized.
+        // Measured height still follows layout; it may exceed the frame, and
+        // textBoxBounds keeps the overflowing text visible. Text inside a
+        // resized group also scales its font by [textScale].
+        is Element.Text -> {
+            val nextFontSize = if (textScale == 1f) {
                 fontSize
             } else {
                 (fontSize * textScale).coerceAtLeast(1f)
-            },
-            measuredHeight = if (textScale == 1f) {
+            }
+            val nextMeasuredHeight = if (textScale == 1f) {
                 measuredHeight
             } else {
                 (measuredHeight * textScale).coerceAtLeast(1f)
-            },
-            // A user resize switches the text to manual placement; keeping the
-            // imported frame would fight the new box on the next height sync.
-            textFrame = null,
-        ).touched()
+            }
+            val alignment = textFrame?.verticalAlignment ?: TextVerticalAlignment.TOP
+            val frame = TextFrame(
+                top = safeBounds.top,
+                height = safeBounds.height,
+                verticalAlignment = alignment,
+                userSized = true,
+            )
+            val framedY = when (alignment) {
+                TextVerticalAlignment.TOP -> frame.top
+                TextVerticalAlignment.MIDDLE ->
+                    frame.top + (frame.height - nextMeasuredHeight) * 0.5f
+                TextVerticalAlignment.BOTTOM ->
+                    frame.top + frame.height - nextMeasuredHeight
+            }
+            copy(
+                topLeft = Offset(safeBounds.left, framedY),
+                wrapWidth = safeBounds.width,
+                fontSize = nextFontSize,
+                measuredHeight = nextMeasuredHeight,
+                textFrame = frame,
+            ).touched()
+        }
         is Element.Shape -> {
             val old = bounds()
             val resized = when (shapeType) {
@@ -1036,8 +1052,8 @@ private fun constrainBoundsForType(
 
     // Corner handles keep a shape's, group's or image's aspect ratio so
     // composed diagrams and pictures do not distort; edge handles stay free.
-    // Text and paths keep their existing free-corner behavior (text height is
-    // renderer-owned, and paths are not aspect-locked here).
+    // Text and paths keep their existing free-corner behavior (text resizes
+    // both width and frame height, and paths are not aspect-locked here).
     val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
         handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
     val aspectLocked = element is Element.Shape || element is Element.Group ||

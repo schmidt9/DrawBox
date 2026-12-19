@@ -168,6 +168,16 @@ sealed class Intent {
         val runs: List<TextRun> = emptyList(),
     ) : Intent()
 
+    /**
+     * Drop a text element's fixed [Element.Text.textFrame] so its box height
+     * is driven by the laid-out text again. Dispatched when inline editing
+     * starts: a manually resized text box snaps back to fit its text, and the
+     * fitted height persists when editing ends. Does **not** snapshot history
+     * — the box-fit change belongs to the editing session, whose text commit
+     * snapshots normally.
+     */
+    data class FitTextHeight(val id: String) : Intent()
+
     /** Replace font size on every selected text element. Snapshots history. */
     data class SetSelectedFontSize(val size: Float) : Intent()
 

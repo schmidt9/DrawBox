@@ -318,6 +318,8 @@ data class ElementDto(
     val textFrameHeight: Float? = null,
     /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
     val textVerticalAlignment: String? = null,
+    /** Present/true when the frame was created by resizing the text box. */
+    val textFrameUserSized: Boolean? = null,
     /** Optional text-box border color as 8-digit `#RRGGBBAA`; absent = no border. */
     val borderColor: String? = null,
     /** Optional text-box border width in world pixels. */
@@ -419,6 +421,7 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         textFrameTop = textFrame?.top,
         textFrameHeight = textFrame?.height,
         textVerticalAlignment = textFrame?.verticalAlignment?.name,
+        textFrameUserSized = textFrame?.userSized?.takeIf { it },
         fillColor = backgroundColor?.toHexString(),
         borderColor = borderColor?.toHexString(),
         borderWidth = borderWidth.takeIf { it.isFinite() && it != 1f },
@@ -577,6 +580,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
                         "BOTTOM" -> TextVerticalAlignment.BOTTOM
                         else -> TextVerticalAlignment.MIDDLE
                     },
+                    userSized = textFrameUserSized == true,
                 )
             } else {
                 null
@@ -722,6 +726,8 @@ data class SerializableElement(
     val textFrameHeight: Float? = null,
     /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
     val textVerticalAlignment: String? = null,
+    /** Present/true when the frame was created by resizing the text box. */
+    val textFrameUserSized: Boolean? = null,
     /** Optional text-box border color; absent = no border. */
     val borderColor: String? = null,
     /** Optional text-box border width in world pixels. */
@@ -805,6 +811,7 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     textFrameTop = textFrameTop,
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
+    textFrameUserSized = textFrameUserSized,
     borderColor = borderColor,
     borderWidth = borderWidth,
     children = children?.map { it.toSerializableElement() },
@@ -853,6 +860,7 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     textFrameTop = textFrameTop,
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
+    textFrameUserSized = textFrameUserSized,
     borderColor = borderColor,
     borderWidth = borderWidth,
     children = children?.map { it.toElementDto() },

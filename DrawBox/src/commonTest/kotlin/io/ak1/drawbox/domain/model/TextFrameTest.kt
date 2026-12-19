@@ -82,7 +82,7 @@ class TextFrameTest {
     }
 
     @Test
-    fun movingTextMovesItsFrameAndResizingDropsIt() {
+    fun movingTextMovesItsFrameAndResizingUpdatesIt() {
         val frame = TextFrame(100f, 80f, TextVerticalAlignment.MIDDLE)
 
         val moved = assertIs<Element.Text>(
@@ -94,7 +94,68 @@ class TextFrameTest {
         val resized = assertIs<Element.Text>(
             framedText(frame).withBounds(Rect(0f, 0f, 200f, 50f)),
         )
-        assertNull(resized.textFrame)
+        val resizedFrame = assertNotNull(resized.textFrame)
+        assertEquals(0f, resizedFrame.top)
+        assertEquals(50f, resizedFrame.height)
+        assertEquals(TextVerticalAlignment.MIDDLE, resizedFrame.verticalAlignment)
+        assertTrue(resizedFrame.userSized)
+        assertEquals(1f, resized.topLeft.y)
+        assertEquals(Rect(0f, 0f, 200f, 50f), resized.bounds())
+    }
+
+    @Test
+    fun verticalResizeIsPreservedAndHonoredWithoutPaint() {
+        val plain = framedText(null)
+        val resized = assertIs<Element.Text>(
+            plain.withBounds(Rect(10f, 100f, 110f, 180f)),
+        )
+        val frame = assertNotNull(resized.textFrame)
+        assertEquals(100f, frame.top)
+        assertEquals(80f, frame.height)
+        assertEquals(TextVerticalAlignment.TOP, frame.verticalAlignment)
+        assertTrue(frame.userSized)
+        assertEquals(Offset(10f, 100f), resized.topLeft)
+        assertEquals(Rect(10f, 100f, 110f, 180f), resized.bounds())
+    }
+
+    @Test
+    fun fitTextHeightDropsTheFrameAndBoundsFitTheText() {
+        val resized = assertIs<Element.Text>(
+            framedText(null).withBounds(Rect(10f, 100f, 110f, 180f)),
+        )
+        val fitted = assertIs<Element.Text>(
+            UseCase().fitTextHeight(listOf(resized), "t").single(),
+        )
+        assertNull(fitted.textFrame)
+        assertEquals(48f, fitted.measuredHeight)
+        assertEquals(Rect(10f, 100f, 110f, 148f), fitted.bounds())
+    }
+
+    @Test
+    fun userSizedFrameSurvivesSerialization() {
+        val frame = TextFrame(
+            top = 100f,
+            height = 80f,
+            verticalAlignment = TextVerticalAlignment.TOP,
+            userSized = true,
+        )
+        val json = PagesDrawingSerializer.serialize(
+            PagesPayLoad(
+                activePageId = "p1",
+                pages = listOf(
+                    PagePayLoad(
+                        id = "p1",
+                        name = "Page 1",
+                        bgColor = Color.White,
+                        elements = listOf(framedText(frame)),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(json.contains("\"textFrameUserSized\""), json)
+        val loaded = PagesDrawingSerializer.deserialize(json).pages.single()
+        val text = assertIs<Element.Text>(loaded.elements.single())
+        assertEquals(frame, text.textFrame)
     }
 
     @Test

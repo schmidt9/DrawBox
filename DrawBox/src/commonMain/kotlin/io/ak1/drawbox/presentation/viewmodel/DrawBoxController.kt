@@ -339,6 +339,12 @@ class DrawBoxController(
     ) = onIntent(Intent.UpdateRichText(id, text, runs))
 
     /**
+     * Drop any fixed text frame so the box height fits the measured text
+     * again. Hosts dispatch this when inline text editing starts.
+     */
+    fun fitTextHeight(id: String) = onIntent(Intent.FitTextHeight(id))
+
+    /**
      * Register a custom font family the SDK can resolve by [key] when
      * rendering [io.ak1.drawbox.domain.model.Element.Text] elements. Built-in
      * keys (`sans`, `serif`, `mono`) ship with the SDK and don't need

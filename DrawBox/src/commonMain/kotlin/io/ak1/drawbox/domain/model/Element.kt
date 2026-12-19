@@ -46,13 +46,23 @@ enum class TextVerticalAlignment { TOP, MIDDLE, BOTTOM }
  *
  * Used by Visio import, where the shape's text block (`TxtWidth`/`TxtHeight`
  * and `VerticalAlign`) defines the frame and the text may wrap to a height
- * that is only known after layout. [top] and [height] are in the element's
- * unrotated world frame, like [Element.Text.topLeft].
+ * that is only known after layout. A user resize in the editor also writes a
+ * frame so the dragged height is preserved even after the next layout pass;
+ * such frames set [userSized] so bounds honor them without text-box paint.
+ * [top] and [height] are in the element's unrotated world frame, like
+ * [Element.Text.topLeft].
  */
 data class TextFrame(
     val top: Float,
     val height: Float,
     val verticalAlignment: TextVerticalAlignment = TextVerticalAlignment.MIDDLE,
+    /**
+     * True for a frame created by resizing the text box in the editor (as
+     * opposed to an imported placement frame). Bounds and hit testing use
+     * the frame even when the text has no background/border, and starting an
+     * inline edit drops the frame so the box fits the text again.
+     */
+    val userSized: Boolean = false,
 )
 
 /**
@@ -356,16 +366,21 @@ sealed class Element {
      * the base style; [runs] override it for substrings (including
      * paragraph-level alignment).
      *
-     * Two-piece geometry — the user owns the *wrap width*, the renderer owns
-     * the *measured height*. After every layout, if the rendered height drifts
-     * from [measuredHeight], the renderer dispatches a non-snapshotting
+     * Two-piece geometry — the user owns the *wrap width* (and, after a
+     * vertical resize, an explicit box frame stored in [textFrame]), while the
+     * renderer owns the *measured height*. After every layout, if the rendered
+     * height drifts from [measuredHeight], the renderer dispatches a
+     * non-snapshotting
      * [io.ak1.drawbox.domain.model.Intent.SyncTextMeasuredHeight] to bring the
      * model back in sync — so [bounds] is always accurate without the data
      * layer needing a [androidx.compose.ui.text.TextMeasurer].
      *
      * Resize semantics follow from this split: dragging a horizontal handle
      * changes [wrapWidth] (causing a re-wrap and a height update on the next
-     * frame); dragging a vertical handle is a no-op since height is auto.
+     * frame); dragging a vertical or corner handle also writes a user-sized
+     * [TextFrame] so the new box height is preserved while not editing.
+     * Starting an inline edit drops the frame ([Intent.FitTextHeight]) so the
+     * box fits the text again, and that fitted height persists after editing.
      *
      * @property text Raw string content. Newlines (`\n`) are honored as hard
      *   breaks; auto-wrap fills each visual line up to [wrapWidth]. This stays

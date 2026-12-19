@@ -119,6 +119,13 @@ class Reducer(
                 state.elements, intent.id, intent.text, intent.runs,
             ),
         )
+        is Intent.FitTextHeight -> {
+            val target = state.elements.findElementById(intent.id) as? Element.Text
+            if (target == null || target.textFrame == null) state
+            else state.copy(
+                elements = useCase.fitTextHeight(state.elements, intent.id),
+            )
+        }
         is Intent.SetSelectedFontSize -> {
             if (state.selectedIds.isEmpty()) state
             else state.snapshot().copy(
