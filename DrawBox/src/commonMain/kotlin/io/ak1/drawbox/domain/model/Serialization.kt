@@ -237,6 +237,7 @@ data class ElementDto(
     val strokeWidth: Float,
     val alpha: Float? = null,
     val shapeType: String? = null,
+    /** Shape fill, or the Text box background; null/absent means unfilled. */
     val fillColor: String? = null,
     /** Optional linear gradient fill; overrides [fillColor] when present. */
     val fillGradient: ShapeGradientDto? = null,
@@ -317,6 +318,10 @@ data class ElementDto(
     val textFrameHeight: Float? = null,
     /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
     val textVerticalAlignment: String? = null,
+    /** Optional text-box border color as 8-digit `#RRGGBBAA`; absent = no border. */
+    val borderColor: String? = null,
+    /** Optional text-box border width in world pixels. */
+    val borderWidth: Float? = null,
     /**
      * Nested children of a `"Group"` element, in the group's local coordinate
      * frame. Null/absent on leaf elements and in legacy files.
@@ -414,6 +419,9 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         textFrameTop = textFrame?.top,
         textFrameHeight = textFrame?.height,
         textVerticalAlignment = textFrame?.verticalAlignment?.name,
+        fillColor = backgroundColor?.toHexString(),
+        borderColor = borderColor?.toHexString(),
+        borderWidth = borderWidth.takeIf { it.isFinite() && it != 1f },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
     )
@@ -573,6 +581,9 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
             } else {
                 null
             },
+            backgroundColor = fillColor?.toColor(),
+            borderColor = borderColor?.toColor(),
+            borderWidth = borderWidth?.takeIf { it.isFinite() && it > 0f } ?: 1f,
         )
     }
     "Shape" -> {
@@ -665,6 +676,7 @@ data class SerializableElement(
     val strokeWidth: Float,
     val alpha: Float? = null,
     val shapeType: String? = null,
+    /** Shape fill, or the Text box background; null/absent means unfilled. */
     val fillColor: String? = null,
     /** Optional linear gradient fill; overrides [fillColor] when present. */
     val fillGradient: ShapeGradientDto? = null,
@@ -710,6 +722,10 @@ data class SerializableElement(
     val textFrameHeight: Float? = null,
     /** Vertical alignment inside the text frame: `TOP`, `MIDDLE`, `BOTTOM`. */
     val textVerticalAlignment: String? = null,
+    /** Optional text-box border color; absent = no border. */
+    val borderColor: String? = null,
+    /** Optional text-box border width in world pixels. */
+    val borderWidth: Float? = null,
     val children: List<SerializableElement>? = null,
     /** Compound polygon contours; see [ElementDto.contours]. */
     val contours: List<List<String>>? = null,
@@ -789,6 +805,8 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     textFrameTop = textFrameTop,
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
+    borderColor = borderColor,
+    borderWidth = borderWidth,
     children = children?.map { it.toSerializableElement() },
     contours = contours,
     name = name,
@@ -835,6 +853,8 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     textFrameTop = textFrameTop,
     textFrameHeight = textFrameHeight,
     textVerticalAlignment = textVerticalAlignment,
+    borderColor = borderColor,
+    borderWidth = borderWidth,
     children = children?.map { it.toElementDto() },
     contours = contours,
     name = name,

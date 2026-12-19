@@ -16,6 +16,7 @@ import io.ak1.drawbox.domain.model.framedTopLeft
 import io.ak1.drawbox.domain.model.normalizeTextRuns
 import io.ak1.drawbox.domain.model.polygonContours
 import io.ak1.drawbox.domain.model.resolveStyleAt
+import io.ak1.drawbox.domain.model.textBoxBounds
 import io.ak1.drawbox.domain.model.textParagraphSpans
 import io.ak1.drawbox.domain.model.visualAabb
 import androidx.compose.ui.geometry.Offset
@@ -491,7 +492,40 @@ object SvgExporter {
 
     private fun textToSvg(text: Element.Text): String {
         if (text.text.isEmpty()) return ""
-        return if (text.runs.isEmpty()) textToSvgUniform(text) else textToSvgRich(text)
+        val body = if (text.runs.isEmpty()) textToSvgUniform(text) else textToSvgRich(text)
+        val box = textBoxRectToSvg(text) ?: return body
+        return "$box\n$body"
+    }
+
+    /** Background/border rect of a text element's wrap box or frame. */
+    private fun textBoxRectToSvg(text: Element.Text): String? {
+        val background = text.backgroundColor
+        val border = text.borderColor
+        if (background == null && border == null) return null
+        val rect = text.textBoxBounds()
+        if (rect.width <= 0f || rect.height <= 0f) return null
+        val attrs = StringBuilder()
+        attrs.append("""<rect x="${rect.left}" y="${rect.top}" width="${rect.width}" height="${rect.height}"""")
+        if (background != null) {
+            attrs.append(""" fill="${colorToHex(background)}"""")
+            val fillOpacity = (background.alpha * text.opacity).coerceIn(0f, 1f)
+            if (fillOpacity != 1f) attrs.append(""" fill-opacity="$fillOpacity"""")
+        } else {
+            attrs.append(""" fill="none"""")
+        }
+        if (border != null) {
+            attrs.append(
+                """ stroke="${colorToHex(border)}" stroke-width="${text.borderWidth.coerceAtLeast(0f)}"""",
+            )
+            val strokeOpacity = (border.alpha * text.opacity).coerceIn(0f, 1f)
+            if (strokeOpacity != 1f) attrs.append(""" stroke-opacity="$strokeOpacity"""")
+        }
+        if (text.rotation != 0f) {
+            val pivot = text.bounds().center
+            attrs.append(""" transform="rotate(${text.rotation}, ${pivot.x}, ${pivot.y})"""")
+        }
+        attrs.append("/>")
+        return attrs.toString()
     }
 
     private fun textToSvgUniform(text: Element.Text): String {

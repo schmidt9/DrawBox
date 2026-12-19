@@ -700,6 +700,14 @@ class Reducer(
                 ),
             )
         }
+        is Intent.SetSelectedTextColor -> {
+            if (state.selectedIds.isEmpty()) state
+            else state.snapshot().copy(
+                elements = useCase.setSelectedTextColor(
+                    state.elements, state.selectedIds, intent.color,
+                ),
+            )
+        }
         is Intent.SetSelectedCornerRadius -> {
             if (state.selectedIds.isEmpty()) state
             else state.snapshot().copy(

@@ -71,6 +71,47 @@ fun Element.Text.framedTopLeft(layoutHeight: Float = measuredHeight): Offset {
 }
 
 /**
+ * World-space rectangle of a text box: the union of the wrap/text block
+ * ([topLeft], [Element.Text.wrapWidth] × [Element.Text.measuredHeight]) and
+ * the fixed [Element.Text.textFrame] when present. The laid-out text block is
+ * always included, so the box grows with edited text that overflows its frame.
+ */
+fun Element.Text.textBoxBounds(): Rect {
+    val block = Rect(
+        left = topLeft.x,
+        top = topLeft.y,
+        right = topLeft.x + wrapWidth,
+        bottom = topLeft.y + measuredHeight,
+    )
+    val frame = textFrame
+    if (frame == null || !frame.top.isFinite() || !frame.height.isFinite() || frame.height <= 0f) {
+        return block
+    }
+    val frameRect = Rect(
+        left = topLeft.x,
+        top = frame.top,
+        right = topLeft.x + wrapWidth,
+        bottom = frame.top + frame.height,
+    )
+    return Rect(
+        left = minOf(block.left, frameRect.left),
+        top = minOf(block.top, frameRect.top),
+        right = maxOf(block.right, frameRect.right),
+        bottom = maxOf(block.bottom, frameRect.bottom),
+    )
+}
+
+/** Whether this text paints a box (background fill or border). */
+fun Element.Text.hasTextBoxPaint(): Boolean = backgroundColor != null || borderColor != null
+
+/**
+ * World-space rectangle painted with [Element.Text.backgroundColor]. Null
+ * when the text has no background.
+ */
+fun Element.Text.textBackgroundBounds(): Rect? =
+    if (backgroundColor == null) null else textBoxBounds()
+
+/**
  * Base sealed class for all drawable elements on the canvas.
  *
  * The [Element] type system allows the renderer to handle different drawing
@@ -391,6 +432,21 @@ sealed class Element {
          * JSON field; null keeps the plain [topLeft] behaviour.
          */
         val textFrame: TextFrame? = null,
+        /**
+         * Optional fill painted behind the text box: the fixed [textFrame]
+         * when present, otherwise the wrap box ([wrapWidth] ×
+         * [measuredHeight]). Drawn before the glyphs with the element's
+         * rotation and [opacity]. Additive optional JSON field (shared
+         * `fillColor` wire slot); null keeps the box transparent.
+         */
+        val backgroundColor: Color? = null,
+        /**
+         * Optional border outline around the text box (same rectangle as
+         * [backgroundColor]). Null means no border; [borderWidth] is the
+         * stroke width in world pixels. Additive optional JSON fields.
+         */
+        val borderColor: Color? = null,
+        val borderWidth: Float = 1f,
     ) : Element()
 
     data class Shape(

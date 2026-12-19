@@ -452,6 +452,9 @@ class DrawBoxController(
     /** Re-stroke every selected element. */
     fun setSelectionStrokeWidth(width: Float) = onIntent(Intent.SetSelectedStrokeWidth(width))
 
+    /** Recolor the glyphs of every selected text element. */
+    fun setSelectionTextColor(color: Color) = onIntent(Intent.SetSelectedTextColor(color))
+
     /**
      * Erase every element whose body intersects a disk of [radius] world pixels
      * around [point]. Snapshots history at most once and only if an element is

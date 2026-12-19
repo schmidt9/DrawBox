@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.ak1.drawbox.domain.model.Element
 import io.ak1.drawbox.domain.model.TextRun
+import io.ak1.drawbox.domain.model.TextVerticalAlignment
 import io.ak1.drawbox.domain.model.Viewport
 import io.ak1.drawbox.domain.model.blockStyle
 import io.ak1.drawbox.domain.model.remapTextRunsAfterEdit
@@ -130,7 +131,21 @@ fun InlineTextEditor(
     onValueChange: (TextFieldValue) -> Unit,
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
-    val screenTopLeft = viewport.worldToScreen(element.topLeft)
+    var liveLayoutHeight by remember(element.id) { mutableStateOf<Float?>(null) }
+    val frame = element.textFrame
+    val liveHeightWorld = liveLayoutHeight?.let { it / viewport.scale }
+    // Keep framed text vertically anchored inside its frame while typing, so
+    // the box bounds follow the live layout instead of the committed height.
+    val anchorTopWorld = if (frame != null && element.rotation == 0f && liveHeightWorld != null) {
+        when (frame.verticalAlignment) {
+            TextVerticalAlignment.TOP -> frame.top
+            TextVerticalAlignment.MIDDLE -> frame.top + (frame.height - liveHeightWorld) * 0.5f
+            TextVerticalAlignment.BOTTOM -> frame.top + frame.height - liveHeightWorld
+        }
+    } else {
+        element.topLeft.y
+    }
+    val screenTopLeft = viewport.worldToScreen(Offset(element.topLeft.x, anchorTopWorld))
     val screenWidth = element.wrapWidth * viewport.scale
 
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -163,7 +178,13 @@ fun InlineTextEditor(
         onValueChange = onValueChange,
         textStyle = base.toComposeTextStyle(sizeToSp, element.color),
         cursorBrush = SolidColor(element.color),
-        onTextLayout = onTextLayout,
+        onTextLayout = { layout ->
+            val height = layout.size.height.toFloat()
+            if (height > 0f && liveLayoutHeight != height) {
+                liveLayoutHeight = height
+            }
+            onTextLayout(layout)
+        },
         modifier = Modifier
             // Editor sits in the topmost compositional layer of the host
             // tree — `zIndex(10f)` puts it above the recommended click-
@@ -178,7 +199,35 @@ fun InlineTextEditor(
             // live content height) so the user can see the box they are
             // editing. Screen-space chrome: constant dp at any zoom.
             .drawWithContent {
+                val boxScale = viewport.scale
+                // The field follows the live measured block; union it with the
+                // fixed frame so the box covers both while typing.
+                val frameTop = frame?.let { (it.top - anchorTopWorld) * boxScale }
+                val frameBottom = frame?.let { frameTop!! + it.height * boxScale }
+                val boxTop = frameTop?.let { minOf(it, 0f) } ?: 0f
+                val boxBottom = frameBottom?.let { maxOf(it, size.height) } ?: size.height
+                val boxSize = Size(size.width, boxBottom - boxTop)
+                val backgroundColor = element.backgroundColor
+                if (backgroundColor != null) {
+                    drawRect(
+                        color = backgroundColor,
+                        topLeft = Offset(0f, boxTop),
+                        size = boxSize,
+                        alpha = element.opacity,
+                    )
+                }
                 drawContent()
+                val borderColor = element.borderColor
+                val borderWidth = element.borderWidth
+                if (borderColor != null && borderWidth.isFinite() && borderWidth > 0f) {
+                    drawRect(
+                        color = borderColor,
+                        topLeft = Offset(0f, boxTop),
+                        size = boxSize,
+                        style = Stroke(width = borderWidth * boxScale),
+                        alpha = element.opacity,
+                    )
+                }
                 if (showEditingBorder) {
                     val stroke = 1.dp.toPx()
                     val dash = 4.dp.toPx()

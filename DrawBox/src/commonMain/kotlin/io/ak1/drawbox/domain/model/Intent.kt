@@ -520,6 +520,9 @@ sealed class Intent {
     /** Replace the stroke width of every selected element. Snapshots history. */
     data class SetSelectedStrokeWidth(val width: Float) : Intent()
 
+    /** Replace the glyph color of every selected text element. Snapshots history. */
+    data class SetSelectedTextColor(val color: Color) : Intent()
+
     /**
      * Set the corner radius of every selected RECTANGLE / TRIANGLE shape.
      * Snapshots history. Other shape types in the selection are left alone.

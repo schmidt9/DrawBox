@@ -121,6 +121,8 @@ import io.ak1.drawbox.domain.model.elementWorldAabb
 import io.ak1.drawbox.domain.model.findElementById
 import io.ak1.drawbox.domain.model.flattenElements
 import io.ak1.drawbox.domain.model.framedTopLeft
+import io.ak1.drawbox.domain.model.hasTextBoxPaint
+import io.ak1.drawbox.domain.model.textBoxBounds
 import io.ak1.drawbox.domain.model.hasRotatedAncestor
 import io.ak1.drawbox.domain.model.hiddenLayerTopLevelIds
 import io.ak1.drawbox.domain.model.hittableElements
@@ -2516,6 +2518,28 @@ private fun DrawScope.drawTextElement(
     textCache: TextLayoutCache?,
     textMeasurer: androidx.compose.ui.text.TextMeasurer?,
 ) {
+    val box = if (element.hasTextBoxPaint()) element.textBoxBounds() else null
+    val backgroundColor = element.backgroundColor
+    if (box != null && backgroundColor != null) {
+        drawRect(
+            color = backgroundColor,
+            topLeft = box.topLeft,
+            size = Size(box.width, box.height),
+            alpha = element.opacity,
+        )
+    }
+    fun drawBorder() {
+        val borderColor = element.borderColor ?: return
+        val borderWidth = element.borderWidth
+        if (box == null || !borderWidth.isFinite() || borderWidth <= 0f) return
+        drawRect(
+            color = borderColor,
+            topLeft = box.topLeft,
+            size = Size(box.width, box.height),
+            style = Stroke(width = borderWidth),
+            alpha = element.opacity,
+        )
+    }
     val wrapWidth = element.wrapWidth.coerceAtLeast(1f)
     if (textCache == null || textMeasurer == null) {
         // Preview path: outline the wrap box so the reader can see the
@@ -2526,6 +2550,7 @@ private fun DrawScope.drawTextElement(
             size = Size(wrapWidth, element.measuredHeight.coerceAtLeast(1f)),
             style = Stroke(width = 1f),
         )
+        drawBorder()
         return
     }
     val layout = textCache.layoutFor(
@@ -2563,6 +2588,7 @@ private fun DrawScope.drawTextElement(
         topLeft = Offset(layoutTopLeft.x + offsetX, layoutTopLeft.y),
         alpha = element.opacity,
     )
+    drawBorder()
 }
 
 /**

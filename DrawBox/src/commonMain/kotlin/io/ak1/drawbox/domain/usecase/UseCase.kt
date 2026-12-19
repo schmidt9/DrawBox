@@ -1021,9 +1021,9 @@ class UseCase {
             // Images have no stroke — recolor is a no-op rather than an error,
             // so multi-selecting a mix of shapes and images still works.
             is Element.Image -> el
-            // Text reuses the "stroke color" intent as a unified tint so the
-            // existing color picker recolors text without a separate intent.
-            is Element.Text -> el.copy(color = color).touched()
+            // Converted text boxes paint the stroke channel as a border; the
+            // glyph color has its own intent (setSelectedTextColor).
+            is Element.Text -> el.copy(borderColor = color).touched()
             is Element.Group -> el
         }
     }
@@ -1042,14 +1042,14 @@ class UseCase {
             is Element.Shape -> el.copy(fillColor = color, fillGradient = null).touched()
             is Element.Path -> el
             is Element.Image -> el
-            is Element.Text -> el
+            is Element.Text -> el.copy(backgroundColor = color).touched()
             is Element.Group -> el
         }
     }
 
     /**
-     * Toggle the stroke pass on every selected shape. Paths are always
-     * stroked, so they're left untouched.
+     * Toggle the stroke pass on every selected shape (or the border of a text
+     * box). Paths are always stroked, so they're left untouched.
      */
     fun setSelectedStrokeEnabled(
         elements: List<Element>,
@@ -1060,12 +1060,14 @@ class UseCase {
             is Element.Shape -> el.copy(strokeEnabled = enabled).touched()
             is Element.Path -> el
             is Element.Image -> el
-            is Element.Text -> el
+            is Element.Text -> el.copy(
+                borderColor = if (enabled) (el.borderColor ?: Color.Black) else null,
+            ).touched()
             is Element.Group -> el
         }
     }
 
-    /** Re-stroke every selected element. */
+    /** Re-stroke every selected element (or resize a text-box border). */
     fun setSelectedStrokeWidth(
         elements: List<Element>,
         ids: Set<String>,
@@ -1082,9 +1084,18 @@ class UseCase {
             ).touched()
             is Element.Shape -> el.copy(strokeWidth = width).touched()
             is Element.Image -> el
-            is Element.Text -> el
+            is Element.Text -> el.copy(borderWidth = width).touched()
             is Element.Group -> el
         }
+    }
+
+    /** Recolor the glyphs of every selected [Element.Text]. */
+    fun setSelectedTextColor(
+        elements: List<Element>,
+        ids: Set<String>,
+        color: Color,
+    ): List<Element> = applyStyleToSelection(elements, ids) { el ->
+        if (el is Element.Text) el.copy(color = color).touched() else el
     }
 
     /**

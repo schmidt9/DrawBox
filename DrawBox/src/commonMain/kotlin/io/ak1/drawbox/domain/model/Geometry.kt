@@ -33,12 +33,16 @@ fun Element.bounds(): Rect = when (this) {
             children.map { it.visualAabb() }.reduce { acc, r -> acc.union(r) }
         }
     }
-    is Element.Text -> Rect(
-        left = topLeft.x,
-        top = topLeft.y,
-        right = topLeft.x + wrapWidth,
-        bottom = topLeft.y + measuredHeight,
-    )
+    is Element.Text -> if (hasTextBoxPaint()) {
+        textBoxBounds()
+    } else {
+        Rect(
+            left = topLeft.x,
+            top = topLeft.y,
+            right = topLeft.x + wrapWidth,
+            bottom = topLeft.y + measuredHeight,
+        )
+    }
     is Element.Shape -> when (shapeType) {
         // A deformed circle stores its exact oval bounds; a round one is
         // defined by two diameter endpoints, so the circle extends past them.
