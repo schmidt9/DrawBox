@@ -19,6 +19,7 @@ fun Element.defaultElementNameBase(): String = when (this) {
     is Element.Path -> "Stroke"
     is Element.Image -> "Image"
     is Element.Text -> "Text"
+    is Element.Dimension -> "Dimension"
     is Element.Group -> "Group"
     is Element.Shape -> when (shapeType) {
         ShapeType.RECTANGLE -> "Rectangle"
@@ -51,6 +52,7 @@ internal fun Element.copyElementName(fresh: String): Element = when (this) {
     is Element.Image -> copy(name = fresh)
     is Element.Text -> copy(name = fresh)
     is Element.Shape -> copy(name = fresh)
+    is Element.Dimension -> copy(name = fresh)
     is Element.Group -> copy(name = fresh)
 }
 

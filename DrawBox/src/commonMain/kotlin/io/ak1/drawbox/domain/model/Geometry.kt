@@ -22,6 +22,33 @@ import kotlin.math.sqrt
  *   - Rendering and hit testing apply `rotation` around `bounds().center`.
  */
 
+/**
+ * Whether Shape properties may persist an aspect-ratio lock for this element.
+ * Lines, arrows and dimensions are oriented by their endpoints, so a width /
+ * height ratio does not describe them.
+ */
+fun Element.supportsAspectLock(): Boolean = when (this) {
+    is Element.Dimension -> false
+    is Element.Shape -> shapeType != ShapeType.LINE && shapeType != ShapeType.ARROW
+    else -> true
+}
+
+/** True when the user's persisted aspect lock applies to this element. */
+fun Element.hasAspectLock(): Boolean = lockAspectRatio && supportsAspectLock()
+
+/** Copy with the persisted aspect lock changed; unsupported elements ignore it. */
+fun Element.withAspectLock(enabled: Boolean): Element {
+    if (!supportsAspectLock() || lockAspectRatio == enabled) return this
+    return when (this) {
+        is Element.Path -> copy(lockAspectRatio = enabled).touched()
+        is Element.Image -> copy(lockAspectRatio = enabled).touched()
+        is Element.Text -> copy(lockAspectRatio = enabled).touched()
+        is Element.Shape -> copy(lockAspectRatio = enabled).touched()
+        is Element.Group -> copy(lockAspectRatio = enabled).touched()
+        is Element.Dimension -> this
+    }
+}
+
 /** Axis-aligned bounding box of the element in unrotated logical space. */
 fun Element.bounds(): Rect = when (this) {
     is Element.Path -> pointsBounds(positions)
@@ -43,6 +70,7 @@ fun Element.bounds(): Rect = when (this) {
             bottom = topLeft.y + measuredHeight,
         )
     }
+    is Element.Dimension -> layout().bounds
     is Element.Shape -> when (shapeType) {
         // A deformed circle stores its exact oval bounds; a round one is
         // defined by two diameter endpoints, so the circle extends past them.
@@ -381,6 +409,7 @@ fun Element.hitTest(point: Offset, tolerance: Float = 8f): Boolean {
         is Element.Shape -> hitTestShape(this, local, b, tolerance)
         is Element.Image -> b.inflate(tolerance).contains(local)
         is Element.Text -> b.inflate(tolerance).contains(local)
+        is Element.Dimension -> hitTestDimension(local, tolerance)
         is Element.Group -> children.any { it.hitTest(local, tolerance) }
     }
 }
@@ -563,6 +592,7 @@ fun Element.translate(delta: Offset): Element = when (this) {
         // moves it; otherwise the next height sync would snap it back.
         textFrame = textFrame?.copy(top = textFrame.top + delta.y),
     ).touched()
+    is Element.Dimension -> translatedDimension(delta)
     is Element.Group -> copy(children = children.map { it.translate(delta) }).touched()
 }
 
@@ -695,6 +725,7 @@ private fun Element.withBounds(newBounds: Rect, textScale: Float): Element {
                 fillGradient = fillGradient?.mapped(old, safeBounds),
             ).touched()
         }
+        is Element.Dimension -> resizedDimension(safeBounds)
     }
 }
 
@@ -764,6 +795,7 @@ fun Element.withRotation(degrees: Float): Element = when (this) {
     is Element.Shape -> copy(rotation = degrees).touched()
     is Element.Image -> copy(rotation = degrees).touched()
     is Element.Text -> copy(rotation = degrees).touched()
+    is Element.Dimension -> withDimensionRotation(degrees)
     is Element.Group -> copy(rotation = degrees).touched()
 }
 
@@ -775,6 +807,7 @@ fun Element.withRotation(degrees: Float): Element = when (this) {
  */
 fun Element.bakedIntoParent(pivot: Offset, degrees: Float): Element {
     if (degrees == 0f) return this
+    if (this is Element.Dimension) return rotatedDimension(degrees, pivot)
     val delta = rotateAround(bounds().center, pivot, degrees) - bounds().center
     return translate(delta).withRotation(rotation + degrees)
 }
@@ -952,10 +985,11 @@ private fun snapBoundsDimensions(
 ): Rect {
     val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
         handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
-    val aspectLocked = corner && when (element) {
+    val defaultCornerAspect = corner && when (element) {
         is Element.Shape, is Element.Group, is Element.Image -> true
         else -> false
     }
+    val aspectLocked = defaultCornerAspect || element.hasAspectLock()
     val safeMin = if (minSize.isFinite() && minSize > 0f) minSize else 1f
     val minW = min(safeMin, original.width)
     val minH = min(safeMin, original.height)
@@ -963,28 +997,52 @@ private fun snapBoundsDimensions(
     if (aspectLocked && original.width > 0f && original.height > 0f &&
         constrained.width > 0f && constrained.height > 0f
     ) {
-        val scaleX = raw.width / original.width
-        val scaleY = raw.height / original.height
-        val widthDominates = abs(scaleX - 1f) >= abs(scaleY - 1f)
-        val chosen = if (widthDominates) {
+        val minScale = max(minW / original.width, minH / original.height)
+        val anchor = anchorLocalForHandle(handle, original)
+        if (corner) {
+            val scaleX = raw.width / original.width
+            val scaleY = raw.height / original.height
+            val widthDominates = abs(scaleX - 1f) >= abs(scaleY - 1f)
+            val chosen = if (widthDominates) {
+                snapDimensionToStep(constrained.width, step, minW) / original.width
+            } else {
+                snapDimensionToStep(constrained.height, step, minH) / original.height
+            }
+            val safeScale = max(chosen, minScale)
+            val width = max(round(original.width * safeScale), minW)
+            val height = max(round(original.height * safeScale), minH)
+            return when (handle) {
+                ResizeHandle.TopLeft ->
+                    Rect(anchor.x - width, anchor.y - height, anchor.x, anchor.y)
+                ResizeHandle.TopRight ->
+                    Rect(anchor.x, anchor.y - height, anchor.x + width, anchor.y)
+                ResizeHandle.BottomLeft ->
+                    Rect(anchor.x - width, anchor.y, anchor.x, anchor.y + height)
+                else ->
+                    Rect(anchor.x, anchor.y, anchor.x + width, anchor.y + height)
+            }
+        }
+        // Persisted lock on an edge handle: the dragged dimension snaps to the
+        // grid and the perpendicular dimension follows the locked ratio.
+        val horizontal = handle == ResizeHandle.Left || handle == ResizeHandle.Right
+        val chosenScale = if (horizontal) {
             snapDimensionToStep(constrained.width, step, minW) / original.width
         } else {
             snapDimensionToStep(constrained.height, step, minH) / original.height
         }
-        val minScale = max(minW / original.width, minH / original.height)
-        val safeScale = max(chosen, minScale)
-        val width = max(round(original.width * safeScale), minW)
-        val height = max(round(original.height * safeScale), minH)
-        val anchor = anchorLocalForHandle(handle, original)
+        val safeScale = max(chosenScale, minScale)
+        val width = original.width * safeScale
+        val height = original.height * safeScale
         return when (handle) {
-            ResizeHandle.TopLeft ->
-                Rect(anchor.x - width, anchor.y - height, anchor.x, anchor.y)
-            ResizeHandle.TopRight ->
-                Rect(anchor.x, anchor.y - height, anchor.x + width, anchor.y)
-            ResizeHandle.BottomLeft ->
-                Rect(anchor.x - width, anchor.y, anchor.x, anchor.y + height)
-            else ->
-                Rect(anchor.x, anchor.y, anchor.x + width, anchor.y + height)
+            ResizeHandle.Left ->
+                Rect(anchor.x - width, anchor.y - height * 0.5f, anchor.x, anchor.y + height * 0.5f)
+            ResizeHandle.Right ->
+                Rect(anchor.x, anchor.y - height * 0.5f, anchor.x + width, anchor.y + height * 0.5f)
+            ResizeHandle.Top ->
+                Rect(anchor.x - width * 0.5f, anchor.y - height, anchor.x + width * 0.5f, anchor.y)
+            ResizeHandle.Bottom ->
+                Rect(anchor.x - width * 0.5f, anchor.y, anchor.x + width * 0.5f, anchor.y + height)
+            else -> constrained
         }
     }
 
@@ -1042,25 +1100,51 @@ private fun constrainBoundsForType(
     original: Rect,
     minSize: Float,
 ): Rect {
-    if (element is Element.Shape && element.shapeType == ShapeType.CIRCLE) {
-        // Edge handles deform a circle into an oval freely, anchored at the
-        // un-dragged edge. Corner handles keep the current aspect ratio (1:1
-        // while round), anchored at the opposite corner.
-        val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
-            handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
-        return if (corner) constrainCornerAspectRatio(handle, raw, original, minSize) else raw
-    }
-
-    // Corner handles keep a shape's, group's or image's aspect ratio so
-    // composed diagrams and pictures do not distort; edge handles stay free.
-    // Text and paths keep their existing free-corner behavior (text resizes
-    // both width and frame height, and paths are not aspect-locked here).
     val corner = handle == ResizeHandle.TopLeft || handle == ResizeHandle.TopRight ||
         handle == ResizeHandle.BottomLeft || handle == ResizeHandle.BottomRight
-    val aspectLocked = element is Element.Shape || element is Element.Group ||
-        element is Element.Image
-    if (!corner || !aspectLocked) return raw
-    return constrainCornerAspectRatio(handle, raw, original, minSize)
+    // Corner handles keep a shape's, group's or image's aspect ratio by
+    // default; the persisted lock also applies aspect preservation to edge
+    // handles and to text/path corners.
+    val defaultCornerAspect = corner && (element is Element.Shape ||
+        element is Element.Group || element is Element.Image)
+    if (!defaultCornerAspect && !element.hasAspectLock()) return raw
+    return if (corner) {
+        constrainCornerAspectRatio(handle, raw, original, minSize)
+    } else {
+        constrainEdgeAspectRatio(handle, raw, original, minSize)
+    }
+}
+
+/** Edge resize under a locked aspect ratio: anchors the opposite edge centre. */
+private fun constrainEdgeAspectRatio(
+    handle: ResizeHandle,
+    raw: Rect,
+    original: Rect,
+    minSize: Float,
+): Rect {
+    if (original.width <= 0f || original.height <= 0f) return raw
+    val safeMin = if (minSize.isFinite() && minSize > 0f) minSize else 1f
+    val horizontal = handle == ResizeHandle.Left || handle == ResizeHandle.Right
+    val scale = if (horizontal) raw.width / original.width else raw.height / original.height
+    val minScale = max(
+        min(safeMin, original.width) / original.width,
+        min(safeMin, original.height) / original.height,
+    )
+    val safeScale = scale.coerceAtLeast(minScale)
+    val width = original.width * safeScale
+    val height = original.height * safeScale
+    val anchor = anchorLocalForHandle(handle, original)
+    return when (handle) {
+        ResizeHandle.Left ->
+            Rect(anchor.x - width, anchor.y - height * 0.5f, anchor.x, anchor.y + height * 0.5f)
+        ResizeHandle.Right ->
+            Rect(anchor.x, anchor.y - height * 0.5f, anchor.x + width, anchor.y + height * 0.5f)
+        ResizeHandle.Top ->
+            Rect(anchor.x - width * 0.5f, anchor.y - height, anchor.x + width * 0.5f, anchor.y)
+        ResizeHandle.Bottom ->
+            Rect(anchor.x - width * 0.5f, anchor.y, anchor.x + width * 0.5f, anchor.y + height)
+        else -> raw
+    }
 }
 
 /**

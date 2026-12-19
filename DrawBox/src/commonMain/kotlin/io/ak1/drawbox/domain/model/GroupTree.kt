@@ -98,6 +98,7 @@ fun Element.withZIndex(index: Int): Element = when (this) {
     is Element.Shape -> copy(zIndex = index)
     is Element.Image -> copy(zIndex = index)
     is Element.Text -> copy(zIndex = index)
+    is Element.Dimension -> copy(zIndex = index)
     is Element.Group -> copy(zIndex = index)
 }
 

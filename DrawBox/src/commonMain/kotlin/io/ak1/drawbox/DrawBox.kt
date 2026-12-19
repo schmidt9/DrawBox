@@ -95,10 +95,34 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.ak1.drawbox.domain.model.AlignmentGuide
+import io.ak1.drawbox.domain.model.AlignmentSnap
 import io.ak1.drawbox.domain.model.AlignmentGuideOrientation
 import io.ak1.drawbox.domain.model.BackgroundPattern
 import io.ak1.drawbox.domain.model.Element
+import io.ak1.drawbox.domain.model.DefaultDimensionLabelFormatter
+import io.ak1.drawbox.domain.model.DimensionLabelFormatter
 import io.ak1.drawbox.domain.model.Intent
+import io.ak1.drawbox.domain.model.TextAlignment
+import io.ak1.drawbox.domain.model.captionText
+import io.ak1.drawbox.domain.model.elementParentFrameVector
+import io.ak1.drawbox.domain.model.elementWorldPoint
+import io.ak1.drawbox.domain.model.translatedDimension
+import io.ak1.drawbox.domain.model.collectSnapVertices
+import io.ak1.drawbox.domain.model.dimensionAngle
+import io.ak1.drawbox.domain.model.hasAspectLock
+import io.ak1.drawbox.domain.model.hitTestDimension
+import io.ak1.drawbox.domain.model.lineMetrics
+import io.ak1.drawbox.domain.model.layout
+import io.ak1.drawbox.domain.model.nearestSnapVertex
+import io.ak1.drawbox.domain.model.rotatedDimension
+import io.ak1.drawbox.domain.model.withAnchor
+import io.ak1.drawbox.domain.model.withCaptionAt
+import io.ak1.drawbox.domain.model.withCaptionMovedBy
+import io.ak1.drawbox.domain.model.withGridSnappedAnchor
+import io.ak1.drawbox.domain.model.withGridSnappedCaptionMovedBy
+import io.ak1.drawbox.domain.model.withGridSnappedHeightAt
+import io.ak1.drawbox.domain.model.orientationAlignmentGuide
+import io.ak1.drawbox.domain.model.withHeightAt
 import io.ak1.drawbox.domain.model.Mode
 import io.ak1.drawbox.domain.model.MoveSnapState
 import io.ak1.drawbox.domain.model.ResizeHandle
@@ -136,6 +160,8 @@ import io.ak1.drawbox.domain.model.rotateAround
 import io.ak1.drawbox.domain.model.rotatedAncestorSubtreeIds
 import io.ak1.drawbox.domain.model.rotationDegreesForDisplay
 import io.ak1.drawbox.domain.model.RESIZE_GRID_SNAP_STEP
+import io.ak1.drawbox.domain.model.snapMovingBounds
+import io.ak1.drawbox.domain.model.snapPointer
 import io.ak1.drawbox.domain.model.snapResizePointer
 import io.ak1.drawbox.domain.model.snapRotationDegrees
 import io.ak1.drawbox.domain.model.stepMoveSnap
@@ -256,11 +282,22 @@ fun DrawBox(
      */
     snapRotationAlways: Boolean = false,
     /**
+     * Host-supplied text for dimension captions. Keep the same instance while
+     * the value is unchanged: a new instance invalidates the static cache and
+     * repaints dimensions, which is what a scale or language change needs.
+     */
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
+    /**
      * One-letter width/height labels shown in the live resize readout, so the
      * host can localize them (defaults are the English `w` / `h`).
      */
     resizeWidthLabel: String = "w",
     resizeHeightLabel: String = "h",
+    /**
+     * Length prefix shown in the live line/arrow endpoint readout, so the host
+     * can localize it (defaults to the English `L`).
+     */
+    lineLengthLabel: String = "L",
     /**
      * Host hook for desktop context-menu behavior. When non-null, a secondary
      * (right) mouse click in SELECT mode calls this with the canvas-local
@@ -340,6 +377,10 @@ fun DrawBox(
     var alignmentGuides by remember {
         mutableStateOf<List<AlignmentGuide>>(emptyList())
     }
+    // Full-canvas guides for lines/arrows lying on a multiple of 45°.
+    var directionGuides by remember {
+        mutableStateOf<List<io.ak1.drawbox.domain.model.DirectionalGuide>>(emptyList())
+    }
 
     // Snapshot of (viewport, static element refs) at the last finalizedLayer
     // record. We use REFERENCE equality on element entries — the reducer always
@@ -347,6 +388,9 @@ fun DrawBox(
     // static element is detected without scanning fields.
     var lastRecordedVp by remember { mutableStateOf<Viewport?>(null) }
     var lastRecordedStaticRefs by remember { mutableStateOf<List<Element>>(emptyList()) }
+    var lastRecordedDimensionFormatter by remember { mutableStateOf<DimensionLabelFormatter?>(null) }
+    var dimensionDraft by remember { mutableStateOf<DimensionDraft?>(null) }
+    var dimensionSnapMarker by remember { mutableStateOf<Offset?>(null) }
 
     // Rasterize + tile the pattern once per [bgPattern] / density / layoutDirection
     // change. Without remember, every drag tick recomposes DrawBox, rebuilds the
@@ -360,6 +404,7 @@ fun DrawBox(
 
     val handleHitPx = with(density) { 16.dp.toPx() }
     val rotationOffsetPx = with(density) { 28.dp.toPx() }
+    val dimensionDefaultOffsetPx = with(density) { 36.dp.toPx() }
     val pickTolerancePx = with(density) { 12.dp.toPx() }
     val rightClickSlopPx = with(density) { 4.dp.toPx() }
     // A shape dragged smaller than this on screen is discarded on release; a
@@ -414,6 +459,8 @@ fun DrawBox(
     // and anchor convention as the rotation readout. Edge handles show the one
     // dimension they change; corner handles show both on one line.
     var resizeReadout by remember { mutableStateOf<ResizeReadout?>(null) }
+    // Live length/angle callout for a line or arrow endpoint drag.
+    var lineReadout by remember { mutableStateOf<LineReadout?>(null) }
 
     // Keyboard focus for the space-bar temp-pan. On platforms without hardware
     // keyboards (mobile) this is harmless dead weight.
@@ -825,6 +872,12 @@ fun DrawBox(
                 var moveTargets: List<Rect> = emptyList()
                 var resizeTargets: List<Rect> = emptyList()
                 var resizeSnapEnabled = false
+                var dimensionSnapTargets: List<Offset> = emptyList()
+                var dimensionAlignmentTargets: List<Rect> = emptyList()
+                // Targets shared by drawing gestures and line/arrow endpoint drags.
+                var drawingVertexTargets: List<Offset> = emptyList()
+                var drawingAlignmentTargets: List<Rect> = emptyList()
+                var drawingAnchorWorld: Offset? = null
 
                 // Gesture callbacks are the same logic detectDragGestures used to
                 // drive; they're hoisted to local functions so the custom
@@ -839,6 +892,8 @@ fun DrawBox(
                     val hiddenIds = latestHiddenIds + s.hiddenLayerTopLevelIds()
                     lastWorld = world
                     alignmentGuides = emptyList()
+                    directionGuides = emptyList()
+                    lineReadout = null
                     moveSnap = null
                     moveTargets = emptyList()
                     resizeTargets = emptyList()
@@ -855,6 +910,7 @@ fun DrawBox(
                                 rotationOffsetWorld = rotationOffsetPx / s.viewport.scale,
                                 pickToleranceWorld = pickTolerancePx / s.viewport.scale,
                                 paddingWorld = chromeMetrics.paddingPx / s.viewport.scale,
+                                dimensionFormatter = dimensionFormatter,
                             )
                             interaction = when (classified) {
                                 is SelectionInteraction.SelectAndMove -> {
@@ -910,6 +966,7 @@ fun DrawBox(
                                                 handle = classified.handle,
                                                 width = originalBounds.width,
                                                 height = originalBounds.height,
+                                                aspectLocked = classified.originalElement.hasAspectLock(),
                                             )
                                         }
                                     classified
@@ -930,10 +987,84 @@ fun DrawBox(
                                         }
                                     classified
                                 }
-                                is SelectionInteraction.LineEndpoint,
+                                is SelectionInteraction.LineEndpoint -> {
+                                    latestOnIntent(Intent.BeginTransform)
+                                    dragInProgress = true
+                                    val ids = setOf(classified.elementId)
+                                    drawingVertexTargets = collectSnapVertices(
+                                        elements = s.hittableElements(),
+                                        excludedIds = s.elements.subtreeIds(ids),
+                                        hiddenIds = hiddenIds,
+                                        formatter = dimensionFormatter,
+                                    )
+                                    drawingAlignmentTargets = s.elements.alignmentTargetRects(
+                                        excludedSubtreeIds = s.elements.subtreeIds(ids) +
+                                            s.elements.rotatedAncestorSubtreeIds(ids),
+                                        hiddenIds = hiddenIds,
+                                        movingIds = ids,
+                                    )
+                                    dimensionSnapMarker = null
+                                    (s.elements.findElementById(classified.elementId) as? Element.Shape)
+                                        ?.takeIf { it.points.size >= 2 }
+                                        ?.let { shape ->
+                                            val startWorld = s.elements.elementWorldPoint(
+                                                shape.id, shape.points.first(),
+                                            )
+                                            val endWorld = s.elements.elementWorldPoint(
+                                                shape.id, shape.points.last(),
+                                            )
+                                            val metrics = lineMetrics(startWorld, endWorld)
+                                            lineReadout = s.elements.elementWorldAabb(shape.id)
+                                                ?.let { aabb ->
+                                                    LineReadout(
+                                                        anchorWorld = aabb.topLeft,
+                                                        length = metrics.length,
+                                                        angleDegrees = metrics.angleDegrees,
+                                                    )
+                                                }
+                                        }
+                                    classified
+                                }
                                 is SelectionInteraction.LineBend -> {
                                     latestOnIntent(Intent.BeginTransform)
                                     dragInProgress = true
+                                    dimensionSnapMarker = null
+                                    alignmentGuides = emptyList()
+                                    classified
+                                }
+                                is SelectionInteraction.DimensionHandle -> {
+                                    if (classified.elementId !in s.selectedIds) {
+                                        latestOnIntent(
+                                            Intent.SelectAt(world, pickTolerancePx / s.viewport.scale),
+                                        )
+                                    }
+                                    latestOnIntent(Intent.BeginTransform)
+                                    dragInProgress = true
+                                    dimensionSnapTargets = collectSnapVertices(
+                                        elements = s.hittableElements(),
+                                        excludedIds = s.elements.subtreeIds(setOf(classified.elementId)),
+                                        hiddenIds = hiddenIds,
+                                        formatter = dimensionFormatter,
+                                    )
+                                    dimensionAlignmentTargets = s.elements.alignmentTargetRects(
+                                        excludedSubtreeIds = s.elements.subtreeIds(
+                                            setOf(classified.elementId),
+                                        ) + s.elements.rotatedAncestorSubtreeIds(
+                                            setOf(classified.elementId),
+                                        ),
+                                        hiddenIds = hiddenIds,
+                                        movingIds = setOf(classified.elementId),
+                                    )
+                                    if (classified.grip == DimensionGrip.Rotate) {
+                                        rotationReadout = s.elements
+                                            .elementWorldAabb(classified.elementId)
+                                            ?.let {
+                                                RotationReadout(
+                                                    anchorWorld = it.topLeft,
+                                                    degrees = classified.originalAngle,
+                                                )
+                                            }
+                                    }
                                     classified
                                 }
                                 is SelectionInteraction.Marquee -> {
@@ -961,16 +1092,107 @@ fun DrawBox(
                             dragInProgress = true
                         }
                         Mode.POLYGON -> {
-                            if (s.activePolygonId == null) {
-                                latestOnIntent(Intent.StartPolygon(world))
+                            val active = s.activePolygonId?.let { id ->
+                                s.elements.findElementById(id) as? Element.Shape
+                            }
+                            val excluded = active?.id?.let { s.elements.subtreeIds(setOf(it)) }
+                                ?: emptySet()
+                            drawingVertexTargets = collectSnapVertices(
+                                elements = s.hittableElements(),
+                                excludedIds = excluded,
+                                hiddenIds = hiddenIds,
+                                formatter = dimensionFormatter,
+                            )
+                            drawingAlignmentTargets = s.elements.alignmentTargetRects(
+                                excludedSubtreeIds = excluded,
+                                hiddenIds = hiddenIds,
+                                movingIds = emptySet(),
+                            )
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = active?.points?.lastOrNull(),
+                                targets = drawingAlignmentTargets,
+                                vertices = drawingVertexTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                            )
+                            val point = snap.point
+                            drawingAnchorWorld = active?.points?.lastOrNull() ?: point
+                            alignmentGuides = snap.guides
+                            dimensionSnapMarker = snap.vertex
+                            if (active == null) {
+                                latestOnIntent(Intent.StartPolygon(point))
                             } else {
-                                latestOnIntent(Intent.AppendPolygonPoint(world))
+                                latestOnIntent(Intent.AppendPolygonPoint(point))
                             }
                             dragInProgress = true
                         }
+                        Mode.DIMENSION -> {
+                            dimensionSnapTargets = collectSnapVertices(
+                                elements = s.hittableElements(),
+                                hiddenIds = hiddenIds,
+                                formatter = dimensionFormatter,
+                            )
+                            dimensionAlignmentTargets = s.elements.alignmentTargetRects(
+                                excludedSubtreeIds = emptySet(),
+                                hiddenIds = hiddenIds,
+                                movingIds = emptySet(),
+                            )
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = null,
+                                targets = dimensionAlignmentTargets,
+                                vertices = dimensionSnapTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                            )
+                            dimensionSnapMarker = snap.vertex
+                            alignmentGuides = snap.guides
+                            dimensionDraft = DimensionDraft(
+                                start = snap.point,
+                                end = snap.point,
+                                height = dimensionDefaultOffsetPx / s.viewport.scale,
+                            )
+                        }
                         else -> modeShapeType(s.effectiveMode)?.let { st ->
                             insertedShapeType = st
-                            latestOnIntent(Intent.InsertNewShape(st, world))
+                            drawingVertexTargets = collectSnapVertices(
+                                elements = s.hittableElements(),
+                                hiddenIds = hiddenIds,
+                                formatter = dimensionFormatter,
+                            )
+                            drawingAlignmentTargets = s.elements.alignmentTargetRects(
+                                excludedSubtreeIds = emptySet(),
+                                hiddenIds = hiddenIds,
+                                movingIds = emptySet(),
+                            )
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = null,
+                                targets = drawingAlignmentTargets,
+                                vertices = drawingVertexTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                            )
+                            drawingAnchorWorld = snap.point
+                            alignmentGuides = snap.guides
+                            dimensionSnapMarker = snap.vertex
+                            latestOnIntent(Intent.InsertNewShape(st, snap.point))
                             dragInProgress = true
                         }
                     }
@@ -978,6 +1200,18 @@ fun DrawBox(
 
                 fun onDragEnd() {
                     val s = latestState
+                    if (s.mode == Mode.DIMENSION) {
+                        val draft = dimensionDraft
+                        if (draft != null &&
+                            distance(draft.start, draft.end) * s.viewport.scale >= minDrawnShapeSpanPx
+                        ) {
+                            latestOnIntent(
+                                Intent.InsertDimension(draft.start, draft.end, draft.height),
+                            )
+                        }
+                        dimensionDraft = null
+                        dimensionSnapMarker = null
+                    }
                     if (s.mode == Mode.SELECT) {
                         val rect = s.marqueeRect
                         if (interaction is SelectionInteraction.Marquee && rect != null) {
@@ -1019,16 +1253,21 @@ fun DrawBox(
                     dragInProgress = false
                     rotationReadout = null
                     resizeReadout = null
+                    lineReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
+                    directionGuides = emptyList()
                     moveSnap = null
                     moveTargets = emptyList()
                     resizeTargets = emptyList()
                     resizeSnapEnabled = false
+                    dimensionSnapMarker = null
                 }
 
                 fun onDragCancel(discardDrawn: Boolean) {
+                    dimensionDraft = null
+                    dimensionSnapMarker = null
                     if (latestState.mode == Mode.SELECT &&
                         interaction is SelectionInteraction.Marquee
                     ) {
@@ -1061,9 +1300,11 @@ fun DrawBox(
                     dragInProgress = false
                     rotationReadout = null
                     resizeReadout = null
+                    lineReadout = null
                     insertedShapeType = null
                     insertedPath = false
                     alignmentGuides = emptyList()
+                    directionGuides = emptyList()
                     moveSnap = null
                     moveTargets = emptyList()
                     resizeTargets = emptyList()
@@ -1195,16 +1436,376 @@ fun DrawBox(
                                 latestOnIntent(Intent.SetElementRotation(i.elementId, rotation))
                                 rotationReadout = rotationReadout?.copy(degrees = rotation)
                             }
+                            is SelectionInteraction.DimensionHandle -> {
+                                val pointerLocal = s.elements.pointerInElementParentFrame(
+                                    i.elementId, world,
+                                )
+                                val threshold = alignmentSnapThresholdPx / s.viewport.scale
+                                val mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale
+
+                                fun snapWorldCandidate(candidateLocal: Offset): Pair<Offset, Offset?> {
+                                    val candidateWorld = s.elements.elementWorldPoint(
+                                        i.elementId, candidateLocal,
+                                    )
+                                    val target = nearestSnapVertex(
+                                        candidateWorld, dimensionSnapTargets, threshold,
+                                    ) ?: return candidateLocal to null
+                                    return s.elements.pointerInElementParentFrame(
+                                        i.elementId, target,
+                                    ) to target
+                                }
+
+                                /** Snap a parent-frame point to other shapes' alignment features. */
+                                fun alignmentAt(candidateLocal: Offset): Pair<Offset, List<AlignmentGuide>> {
+                                    if (dimensionAlignmentTargets.isEmpty()) {
+                                        return candidateLocal to emptyList()
+                                    }
+                                    val worldPoint = s.elements.elementWorldPoint(
+                                        i.elementId, candidateLocal,
+                                    )
+                                    val snap = snapMovingBounds(
+                                        moving = Rect(worldPoint, worldPoint),
+                                        targets = dimensionAlignmentTargets,
+                                        threshold = threshold,
+                                        mergeEpsilon = mergeEpsilon,
+                                    )
+                                    if (snap.correction == Offset.Zero && snap.guides.isEmpty()) {
+                                        return candidateLocal to emptyList()
+                                    }
+                                    val correctionLocal = s.elements.elementParentFrameVector(
+                                        i.elementId, snap.correction,
+                                    )
+                                    return (candidateLocal + correctionLocal) to snap.guides
+                                }
+
+                                /**
+                                 * Guides for a point already placed by grid snapping.
+                                 * Alignment must not move the grid-snapped point, but an
+                                 * exact coincidence with a target feature is still worth
+                                 * showing as a guide.
+                                 */
+                                fun guidesAtGridPoint(
+                                    candidateLocal: Offset,
+                                    only: AlignmentGuideOrientation? = null,
+                                ): List<AlignmentGuide> {
+                                    if (dimensionAlignmentTargets.isEmpty()) return emptyList()
+                                    val worldPoint = s.elements.elementWorldPoint(
+                                        i.elementId, candidateLocal,
+                                    )
+                                    val snap = snapMovingBounds(
+                                        moving = Rect(worldPoint, worldPoint),
+                                        targets = dimensionAlignmentTargets,
+                                        threshold = maxOf(0.5f, mergeEpsilon),
+                                        mergeEpsilon = mergeEpsilon,
+                                    )
+                                    return snap.guides.filter { guide ->
+                                        only == null || guide.orientation == only
+                                    }
+                                }
+
+                                val gridSnapEnabled = commandModifierDown.value &&
+                                    !s.elements.hasRotatedAncestor(i.elementId)
+                                val basis = i.original.layout(dimensionFormatter)
+                                val normalWorld = s.elements.elementParentFrameVector(
+                                    i.elementId, basis.normal,
+                                )
+                                val heightGuideOrientation: AlignmentGuideOrientation? = when {
+                                    abs(normalWorld.x) > abs(normalWorld.y) &&
+                                        abs(normalWorld.y) < 0.02f ->
+                                        AlignmentGuideOrientation.Vertical
+                                    abs(normalWorld.y) > abs(normalWorld.x) &&
+                                        abs(normalWorld.x) < 0.02f ->
+                                        AlignmentGuideOrientation.Horizontal
+                                    else -> null
+                                }
+
+                                val updated: Element.Dimension = when (i.grip) {
+                                    DimensionGrip.StartAnchor -> {
+                                        val rawWorld = s.elements.elementWorldPoint(
+                                            i.elementId, pointerLocal,
+                                        )
+                                        val fixedWorld = s.elements.elementWorldPoint(
+                                            i.elementId, i.original.end,
+                                        )
+                                        val snap = snapPointer(
+                                            rawPoint = rawWorld,
+                                            anchor = fixedWorld,
+                                            targets = dimensionAlignmentTargets,
+                                            vertices = dimensionSnapTargets,
+                                            threshold = threshold,
+                                            mergeEpsilon = mergeEpsilon,
+                                            gridStep = if (gridSnapEnabled) {
+                                                RESIZE_GRID_SNAP_STEP
+                                            } else {
+                                                null
+                                            },
+                                            snapOrthogonal = true,
+                                        )
+                                        dimensionSnapMarker = snap.vertex
+                                        alignmentGuides = snap.guides
+                                        val local = s.elements.pointerInElementParentFrame(
+                                            i.elementId, snap.point,
+                                        )
+                                        i.original.withAnchor(isStart = true, point = local)
+                                    }
+                                    DimensionGrip.EndAnchor -> {
+                                        val rawWorld = s.elements.elementWorldPoint(
+                                            i.elementId, pointerLocal,
+                                        )
+                                        val fixedWorld = s.elements.elementWorldPoint(
+                                            i.elementId, i.original.start,
+                                        )
+                                        val snap = snapPointer(
+                                            rawPoint = rawWorld,
+                                            anchor = fixedWorld,
+                                            targets = dimensionAlignmentTargets,
+                                            vertices = dimensionSnapTargets,
+                                            threshold = threshold,
+                                            mergeEpsilon = mergeEpsilon,
+                                            gridStep = if (gridSnapEnabled) {
+                                                RESIZE_GRID_SNAP_STEP
+                                            } else {
+                                                null
+                                            },
+                                            snapOrthogonal = true,
+                                        )
+                                        dimensionSnapMarker = snap.vertex
+                                        alignmentGuides = snap.guides
+                                        val local = s.elements.pointerInElementParentFrame(
+                                            i.elementId, snap.point,
+                                        )
+                                        i.original.withAnchor(isStart = false, point = local)
+                                    }
+                                    DimensionGrip.Height -> {
+                                        dimensionSnapMarker = null
+                                        val candidate = i.original.withHeightAt(
+                                            pointerLocal, dimensionFormatter,
+                                        )
+                                        var result: Element.Dimension? = null
+                                        if (!gridSnapEnabled &&
+                                            heightGuideOrientation != null &&
+                                            dimensionAlignmentTargets.isNotEmpty()
+                                        ) {
+                                            val candidateStart = candidate.layout(dimensionFormatter).lineStart
+                                            val startWorld = s.elements.elementWorldPoint(
+                                                i.elementId, candidateStart,
+                                            )
+                                            val snap = snapMovingBounds(
+                                                moving = Rect(startWorld, startWorld),
+                                                targets = dimensionAlignmentTargets,
+                                                threshold = threshold,
+                                                mergeEpsilon = mergeEpsilon,
+                                            )
+                                            val guides = snap.guides.filter {
+                                                it.orientation == heightGuideOrientation
+                                            }
+                                            val guide = guides.firstOrNull()
+                                            if (guide != null) {
+                                                val correctionWorld =
+                                                    if (guide.orientation ==
+                                                        AlignmentGuideOrientation.Vertical
+                                                    ) {
+                                                        Offset(guide.position - startWorld.x, 0f)
+                                                    } else {
+                                                        Offset(0f, guide.position - startWorld.y)
+                                                    }
+                                                val correctionLocal =
+                                                    s.elements.elementParentFrameVector(
+                                                        i.elementId, correctionWorld,
+                                                    )
+                                                val adjusted = i.original.withHeightAt(
+                                                    pointerLocal + correctionLocal,
+                                                    dimensionFormatter,
+                                                )
+                                                val finalWorld = s.elements.elementWorldPoint(
+                                                    i.elementId,
+                                                    adjusted.layout(dimensionFormatter).lineStart,
+                                                )
+                                                val onGuide =
+                                                    if (guide.orientation ==
+                                                        AlignmentGuideOrientation.Vertical
+                                                    ) {
+                                                        abs(finalWorld.x - guide.position) < 0.5f
+                                                    } else {
+                                                        abs(finalWorld.y - guide.position) < 0.5f
+                                                    }
+                                                if (onGuide) {
+                                                    alignmentGuides = guides
+                                                    result = adjusted
+                                                }
+                                            }
+                                        }
+                                        result ?: if (gridSnapEnabled) {
+                                            val snapped = i.original.withGridSnappedHeightAt(
+                                                pointerLocal,
+                                                RESIZE_GRID_SNAP_STEP,
+                                            )
+                                            alignmentGuides = guidesAtGridPoint(
+                                                snapped.layout(dimensionFormatter).lineStart,
+                                                only = heightGuideOrientation,
+                                            )
+                                            snapped
+                                        } else {
+                                            alignmentGuides = emptyList()
+                                            candidate
+                                        }
+                                    }
+                                    DimensionGrip.Caption -> {
+                                        dimensionSnapMarker = null
+                                        val delta = pointerLocal - i.downLocal
+                                        val rawCandidate = i.original.withCaptionMovedBy(
+                                            delta, dimensionFormatter,
+                                        )
+                                        val rawCenter = rawCandidate.layout(dimensionFormatter).captionCenter
+                                        var aligned: Element.Dimension? = null
+                                        val alignedPair = if (gridSnapEnabled) {
+                                            null
+                                        } else {
+                                            alignmentAt(rawCenter)
+                                        }
+                                        val alignedCenter = alignedPair?.first ?: rawCenter
+                                        val guides = alignedPair?.second.orEmpty()
+                                        if (alignedPair != null &&
+                                            (alignedCenter != rawCenter || guides.isNotEmpty())
+                                        ) {
+                                            val adjusted = i.original.withCaptionMovedBy(
+                                                delta + (alignedCenter - rawCenter),
+                                                dimensionFormatter,
+                                            )
+                                            val finalCenter = adjusted.layout(dimensionFormatter).captionCenter
+                                            if (distance(finalCenter, alignedCenter) < 0.5f) {
+                                                alignmentGuides = guides
+                                                aligned = adjusted
+                                            }
+                                        }
+                                        aligned ?: if (gridSnapEnabled) {
+                                            val snapped = i.original.withGridSnappedCaptionMovedBy(
+                                                delta,
+                                                dimensionFormatter,
+                                                RESIZE_GRID_SNAP_STEP,
+                                            )
+                                            alignmentGuides = guidesAtGridPoint(
+                                                snapped.layout(dimensionFormatter).captionCenter,
+                                            )
+                                            snapped
+                                        } else {
+                                            alignmentGuides = emptyList()
+                                            rawCandidate
+                                        }
+                                    }
+                                    DimensionGrip.Rotate -> {
+                                        dimensionSnapMarker = null
+                                        alignmentGuides = emptyList()
+                                        val pivotWorld = s.elements.elementWorldPoint(
+                                            i.elementId, i.pivotLocal,
+                                        )
+                                        val pointerWorldParent = s.elements.elementWorldPoint(
+                                            i.elementId, pointerLocal,
+                                        )
+                                        val current = angleFromCenter(pivotWorld, pointerWorldParent)
+                                        val raw = current - i.initialPointerAngle
+                                        val snapEnabled = latestSnapRotationAlways ||
+                                            commandModifierDown.value
+                                        val delta = if (snapEnabled) {
+                                            snapRotationDegrees(i.originalAngle + raw) - i.originalAngle
+                                        } else raw
+                                        rotationReadout = rotationReadout?.copy(
+                                            degrees = i.originalAngle + delta,
+                                        )
+                                        i.original.rotatedDimension(
+                                            delta, i.pivotLocal, dimensionFormatter,
+                                        )
+                                    }
+                                    DimensionGrip.Body -> {
+                                        alignmentGuides = emptyList()
+                                        val deltaLocal = pointerLocal - i.downLocal
+                                        var moved = i.original.translatedDimension(deltaLocal)
+                                        // Snap either measured point to a nearby vertex.
+                                        var marker: Offset? = null
+                                        for (isStart in listOf(true, false)) {
+                                            val anchorLocal = if (isStart) moved.start else moved.end
+                                            val anchorWorld = s.elements.elementWorldPoint(
+                                                i.elementId, anchorLocal,
+                                            )
+                                            val target = nearestSnapVertex(
+                                                anchorWorld, dimensionSnapTargets, threshold,
+                                            )
+                                            if (target != null) {
+                                                val correctionWorld = target - anchorWorld
+                                                val correctionLocal =
+                                                    s.elements.elementParentFrameVector(
+                                                        i.elementId, correctionWorld,
+                                                    )
+                                                moved = i.original.translatedDimension(
+                                                    deltaLocal + correctionLocal,
+                                                )
+                                                marker = target
+                                                break
+                                            }
+                                        }
+                                        dimensionSnapMarker = marker
+                                        moved
+                                    }
+                                }
+                                latestOnIntent(Intent.UpdateElement(updated))
+                            }
                             is SelectionInteraction.LineEndpoint -> {
                                 val pointerLocal = s.elements.pointerInElementParentFrame(
                                     i.elementId, world,
                                 )
                                 val target = s.elements.findElementById(i.elementId)
                                 if (target is Element.Shape && target.points.size >= 2) {
-                                    val newPoints = if (i.isStart) {
-                                        listOf(pointerLocal, target.points.last())
+                                    val anchorLocal = if (i.isStart) {
+                                        target.points.last()
                                     } else {
-                                        listOf(target.points[0], pointerLocal)
+                                        target.points.first()
+                                    }
+                                    val rawWorld = s.elements.elementWorldPoint(
+                                        i.elementId, pointerLocal,
+                                    )
+                                    val anchorWorld = s.elements.elementWorldPoint(
+                                        i.elementId, anchorLocal,
+                                    )
+                                    val snap = snapPointer(
+                                        rawPoint = rawWorld,
+                                        anchor = anchorWorld,
+                                        targets = drawingAlignmentTargets,
+                                        vertices = drawingVertexTargets,
+                                        threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                        mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                        gridStep = if (commandModifierDown.value &&
+                                            !s.elements.hasRotatedAncestor(i.elementId)
+                                        ) {
+                                            RESIZE_GRID_SNAP_STEP
+                                        } else {
+                                            null
+                                        },
+                                        snapOrthogonal = true,
+                                        snapDiagonals = true,
+                                    )
+                                    val segmentStartWorld = if (i.isStart) snap.point else anchorWorld
+                                    val segmentEndWorld = if (i.isStart) anchorWorld else snap.point
+                                    val metrics = lineMetrics(segmentStartWorld, segmentEndWorld)
+                                    lineReadout = lineReadout?.copy(
+                                        length = metrics.length,
+                                        angleDegrees = metrics.angleDegrees,
+                                    )
+                                    alignmentGuides = snap.guides
+                                    directionGuides = listOfNotNull(
+                                        orientationAlignmentGuide(
+                                            start = segmentStartWorld,
+                                            end = segmentEndWorld,
+                                            visibleWorld = visibleWorldRect(s.viewport, size),
+                                        ),
+                                    )
+                                    dimensionSnapMarker = snap.vertex
+                                    val snappedLocal = s.elements.pointerInElementParentFrame(
+                                        i.elementId, snap.point,
+                                    )
+                                    val newPoints = if (i.isStart) {
+                                        listOf(snappedLocal, target.points.last())
+                                    } else {
+                                        listOf(target.points.first(), snappedLocal)
                                     }
                                     latestOnIntent(Intent.SetElementPoints(i.elementId, newPoints))
                                 }
@@ -1213,6 +1814,10 @@ fun DrawBox(
                                 val pointerLocal = s.elements.pointerInElementParentFrame(
                                     i.elementId, world,
                                 )
+                                alignmentGuides = emptyList()
+                                directionGuides = emptyList()
+                                dimensionSnapMarker = null
+                                lineReadout = null
                                 val target = s.elements.findElementById(i.elementId)
                                 if (target is Element.Shape && target.points.size >= 2) {
                                     val start = target.points[0]
@@ -1245,11 +1850,75 @@ fun DrawBox(
                             val r = s.eraserSize * change.pressureMultiplier() / s.viewport.scale
                             latestOnIntent(Intent.EraseAt(world, r))
                         }
-                        Mode.POLYGON -> latestOnIntent(
-                            Intent.UpdateLatestPolygonPoint(world),
-                        )
-                        else -> if (modeShapeType(s.effectiveMode) != null) {
-                            latestOnIntent(Intent.UpdateLatestShape(world))
+                        Mode.POLYGON -> {
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = drawingAnchorWorld,
+                                targets = drawingAlignmentTargets,
+                                vertices = drawingVertexTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                            )
+                            alignmentGuides = snap.guides
+                            dimensionSnapMarker = snap.vertex
+                            latestOnIntent(Intent.UpdateLatestPolygonPoint(snap.point))
+                        }
+                        Mode.DIMENSION -> {
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = dimensionDraft?.start,
+                                targets = dimensionAlignmentTargets,
+                                vertices = dimensionSnapTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                                snapOrthogonal = true,
+                            )
+                            dimensionDraft = dimensionDraft?.copy(end = snap.point)
+                            dimensionSnapMarker = snap.vertex
+                            alignmentGuides = snap.guides
+                        }
+                        else -> modeShapeType(s.effectiveMode)?.let { shapeType ->
+                            val lineLike = shapeType == ShapeType.LINE ||
+                                shapeType == ShapeType.ARROW
+                            val snap = snapPointer(
+                                rawPoint = world,
+                                anchor = drawingAnchorWorld,
+                                targets = drawingAlignmentTargets,
+                                vertices = drawingVertexTargets,
+                                threshold = alignmentSnapThresholdPx / s.viewport.scale,
+                                mergeEpsilon = alignmentMergeEpsilonPx / s.viewport.scale,
+                                gridStep = if (commandModifierDown.value) {
+                                    RESIZE_GRID_SNAP_STEP
+                                } else {
+                                    null
+                                },
+                                snapOrthogonal = lineLike,
+                                snapDiagonals = lineLike,
+                            )
+                            alignmentGuides = snap.guides
+                            directionGuides = if (lineLike && drawingAnchorWorld != null) {
+                                listOfNotNull(
+                                    orientationAlignmentGuide(
+                                        start = drawingAnchorWorld!!,
+                                        end = snap.point,
+                                        visibleWorld = visibleWorldRect(s.viewport, size),
+                                    ),
+                                )
+                            } else {
+                                emptyList()
+                            }
+                            dimensionSnapMarker = snap.vertex
+                            latestOnIntent(Intent.UpdateLatestShape(snap.point))
                         }
                     }
                 }
@@ -1297,9 +1966,12 @@ fun DrawBox(
                                     pickTolerancePx / downState.viewport.scale,
                                 paddingWorld =
                                     chromeMetrics.paddingPx / downState.viewport.scale,
+                                dimensionFormatter = dimensionFormatter,
                             )
                             hit is SelectionInteraction.Resize ||
-                                hit is SelectionInteraction.Rotate
+                                hit is SelectionInteraction.Rotate ||
+                                (hit is SelectionInteraction.DimensionHandle &&
+                                    hit.grip != DimensionGrip.Body)
                         }
                     val zeroSlop = drawing || onTransformHandle
                     var overSlop = Offset.Zero
@@ -1372,6 +2044,7 @@ fun DrawBox(
                     // The polygon is appended to as the gesture advances; mark
                     // only the in-progress element active.
                     Mode.POLYGON -> state.activePolygonId?.let { setOf(it) } ?: emptySet()
+                    Mode.DIMENSION -> emptySet()
                     Mode.PEN, Mode.RECTANGLE, Mode.CIRCLE, Mode.TRIANGLE, Mode.ARROW, Mode.LINE -> {
                         val lastId = orderedElements.lastOrNull()?.id
                         if (lastId == null) emptySet() else setOf(lastId)
@@ -1394,6 +2067,7 @@ fun DrawBox(
             // hidden (otherwise the inline editor would ghost over the
             // still-cached text).
             val cacheFresh = lastRecordedVp == vp &&
+                lastRecordedDimensionFormatter == dimensionFormatter &&
                 staticRefsMatch(
                     orderedElements,
                     activeIds,
@@ -1415,13 +2089,14 @@ fun DrawBox(
                             if (el.id !in activeIds && el.id !in hiddenTopLevelIds) {
                                 renderElement(
                                     el, pathCache, imageCache, textCache, textMeasurer, vp.scale,
-                                    hiddenElementIds,
+                                    hiddenElementIds, dimensionFormatter,
                                 )
                             }
                         }
                     }
                 }
                 lastRecordedVp = vp
+                lastRecordedDimensionFormatter = dimensionFormatter
                 lastRecordedStaticRefs = orderedElements
                     .filter { it.id !in activeIds && it.id !in hiddenTopLevelIds }
             }
@@ -1441,7 +2116,7 @@ fun DrawBox(
                         if (el.id in activeIds && el.id !in hiddenTopLevelIds) {
                             renderElement(
                                 el, pathCache, imageCache, textCache, textMeasurer, vp.scale,
-                                hiddenElementIds,
+                                hiddenElementIds, dimensionFormatter,
                             )
                         }
                     }
@@ -1454,13 +2129,43 @@ fun DrawBox(
                         strokeWidthPx = chromeMetrics.strokeWidthPx,
                     )
                 }
+                if (directionGuides.isNotEmpty()) {
+                    drawDirectionGuides(
+                        guides = directionGuides,
+                        inverseScale = 1f / vp.scale,
+                        accent = chromeMetrics.accent,
+                        strokeWidthPx = chromeMetrics.strokeWidthPx,
+                    )
+                }
                 drawSelectionChrome(
                     state = state,
                     metrics = chromeMetrics,
                     rotationOffsetPx = rotationOffsetPx,
                     inverseScale = 1f / vp.scale,
                     hiddenElementIds = hiddenElementIds,
+                    dimensionFormatter = dimensionFormatter,
                 )
+                if (state.effectiveMode == Mode.DIMENSION) {
+                    dimensionDraft?.let { draft ->
+                        drawDimensionElement(
+                            element = Element.Dimension(
+                                start = draft.start,
+                                end = draft.end,
+                                height = draft.height,
+                                strokeColor = state.strokeColor,
+                                strokeWidth = state.strokeWidth.coerceIn(1f, 3f),
+                            ),
+                            textCache = textCache,
+                            textMeasurer = textMeasurer,
+                            formatter = dimensionFormatter,
+                        )
+                    }
+                }
+                dimensionSnapMarker?.let { marker ->
+                    val r = 5f / vp.scale
+                    drawCircle(chromeMetrics.accent, r, marker, style = Stroke(1.5f / vp.scale))
+                    drawCircle(chromeMetrics.accent, 1.5f / vp.scale, marker)
+                }
                 // Eraser cursor overlay: outline circle at the world-space
                 // pointer with the configured eraser radius. Drawn inside the
                 // world transform so the radius matches the actual hit area at
@@ -1505,6 +2210,15 @@ fun DrawBox(
                     heightLabel = resizeHeightLabel,
                 )
             }
+            lineReadout?.let { readout ->
+                drawLineReadout(
+                    readout = readout,
+                    viewport = vp,
+                    textMeasurer = textMeasurer,
+                    accent = chromeMetrics.accent,
+                    lengthLabel = lineLengthLabel,
+                )
+            }
 
             // Reclaim PathCache + ImageBitmapCache + TextLayoutCache entries
             // for deleted elements. Cheap (HashMap key-retain over the live id
@@ -1533,6 +2247,7 @@ fun DrawingPreview(
     bgColor: Color,
     modifier: Modifier = Modifier.fillMaxSize(),
     viewport: Viewport = Viewport(),
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
 ) {
     // Preview path threads a real TextMeasurer + cache + per-element image
     // cache so [Element.Text] and [Element.Image] render their actual content
@@ -1559,6 +2274,7 @@ fun DrawingPreview(
                         textCache = textCache,
                         textMeasurer = textMeasurer,
                         viewportScale = viewport.scale,
+                        dimensionFormatter = dimensionFormatter,
                     )
                 }
         }
@@ -1621,13 +2337,27 @@ private fun PointerInputChange.pressureMultiplier(): Float {
     return p.coerceIn(0.2f, 1f)
 }
 
+/** World rectangle currently covered by the canvas. */
+private fun visibleWorldRect(viewport: Viewport, size: IntSize): Rect {
+    val topLeft = viewport.screenToWorld(Offset.Zero)
+    val bottomRight = viewport.screenToWorld(
+        Offset(size.width.toFloat(), size.height.toFloat()),
+    )
+    return Rect(
+        left = minOf(topLeft.x, bottomRight.x),
+        top = minOf(topLeft.y, bottomRight.y),
+        right = maxOf(topLeft.x, bottomRight.x),
+        bottom = maxOf(topLeft.y, bottomRight.y),
+    )
+}
+
 private fun modeShapeType(mode: Mode): ShapeType? = when (mode) {
     Mode.RECTANGLE -> ShapeType.RECTANGLE
     Mode.CIRCLE -> ShapeType.CIRCLE
     Mode.TRIANGLE -> ShapeType.TRIANGLE
     Mode.ARROW -> ShapeType.ARROW
     Mode.LINE -> ShapeType.LINE
-    Mode.PEN, Mode.SELECT, Mode.PAN, Mode.ERASER, Mode.TEXT, Mode.POLYGON -> null
+    Mode.PEN, Mode.SELECT, Mode.PAN, Mode.ERASER, Mode.TEXT, Mode.POLYGON, Mode.DIMENSION -> null
 }
 
 /**
@@ -1649,7 +2379,7 @@ private fun Element.drawnSpanPx(viewportScale: Float): Float {
  */
 private fun Mode.isDrawingMode(): Boolean =
     this == Mode.PEN || this == Mode.POLYGON || this == Mode.ERASER ||
-        modeShapeType(this) != null
+        this == Mode.DIMENSION || modeShapeType(this) != null
 
 /** How a single-pointer drawing drag ended. */
 private enum class SinglePointerDragResult { Completed, Cancelled, MultiTouch }
@@ -1759,7 +2489,25 @@ private sealed class SelectionInteraction {
         val elementId: String,
     ) : SelectionInteraction()
     data class Marquee(val anchor: Offset) : SelectionInteraction()
+    /** Dragging a dimension handle or its painted body. */
+    data class DimensionHandle(
+        val elementId: String,
+        val grip: DimensionGrip,
+        val original: Element.Dimension,
+        val downLocal: Offset,
+        val pivotLocal: Offset,
+        val originalAngle: Float,
+        val initialPointerAngle: Float,
+    ) : SelectionInteraction()
 }
+
+private enum class DimensionGrip { StartAnchor, EndAnchor, Height, Caption, Rotate, Body }
+
+private data class DimensionDraft(
+    val start: Offset,
+    val end: Offset,
+    val height: Float,
+)
 
 private fun ShapeType.isLineLike(): Boolean = this == ShapeType.LINE || this == ShapeType.ARROW
 
@@ -1770,6 +2518,7 @@ private fun classifySelection(
     rotationOffsetWorld: Float,
     pickToleranceWorld: Float,
     paddingWorld: Float,
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
 ): SelectionInteraction {
     // Single-selection: check shape-specific handles first.
     if (state.selectedIds.size == 1) {
@@ -1779,6 +2528,36 @@ private fun classifySelection(
             // group rotations must be undone before hit testing.
             val pointerLocal = state.elements
                 .pointerInElementParentFrame(element.id, pointerWorld)
+            if (element is Element.Dimension) {
+                val g = element.layout(dimensionFormatter, rotationOffsetWorld)
+                fun handle(grip: DimensionGrip, at: Offset) = SelectionInteraction.DimensionHandle(
+                    elementId = element.id,
+                    grip = grip,
+                    original = element,
+                    downLocal = pointerLocal,
+                    pivotLocal = g.bounds.center,
+                    originalAngle = element.dimensionAngle(),
+                    initialPointerAngle = angleFromCenter(g.bounds.center, pointerLocal),
+                )
+                if (distance(pointerLocal, g.rotationHandle) <= handleHitWorld) {
+                    return handle(DimensionGrip.Rotate, g.rotationHandle)
+                }
+                if (distance(pointerLocal, g.start) <= handleHitWorld) {
+                    return handle(DimensionGrip.StartAnchor, g.start)
+                }
+                if (distance(pointerLocal, g.end) <= handleHitWorld) {
+                    return handle(DimensionGrip.EndAnchor, g.end)
+                }
+                if (distance(pointerLocal, g.heightHandle) <= handleHitWorld) {
+                    return handle(DimensionGrip.Height, g.heightHandle)
+                }
+                if (distance(pointerLocal, g.captionHandle) <= handleHitWorld) {
+                    return handle(DimensionGrip.Caption, g.captionHandle)
+                }
+                if (element.hitTestDimension(pointerLocal, pickToleranceWorld, dimensionFormatter)) {
+                    return handle(DimensionGrip.Body, pointerLocal)
+                }
+            }
             // LINE / ARROW use a 3-dot chrome: start, end, bend midpoint.
             if (element is Element.Shape && element.shapeType.isLineLike() &&
                 element.points.size >= 2
@@ -1840,6 +2619,19 @@ private fun classifySelection(
         pointerWorld,
         pickToleranceWorld,
     ).target
+    if (any is Element.Dimension) {
+        val g = any.layout(dimensionFormatter, rotationOffsetWorld)
+        val local = state.elements.pointerInElementParentFrame(any.id, pointerWorld)
+        return SelectionInteraction.DimensionHandle(
+            elementId = any.id,
+            grip = DimensionGrip.Body,
+            original = any,
+            downLocal = local,
+            pivotLocal = g.bounds.center,
+            originalAngle = any.dimensionAngle(),
+            initialPointerAngle = angleFromCenter(g.bounds.center, local),
+        )
+    }
     if (any != null) return SelectionInteraction.SelectAndMove(any.id)
     // Empty space → marquee.
     return SelectionInteraction.Marquee(pointerWorld)
@@ -1973,6 +2765,14 @@ private data class ResizeReadout(
     val handle: ResizeHandle,
     val width: Float,
     val height: Float,
+    /** Persisted aspect lock: side handles also change the other dimension. */
+    val aspectLocked: Boolean = false,
+)
+
+private data class LineReadout(
+    val anchorWorld: Offset,
+    val length: Float,
+    val angleDegrees: Float,
 )
 
 private val GestureReadoutTextStyle = TextStyle(
@@ -2015,20 +2815,39 @@ private fun DrawScope.drawResizeReadout(
     widthLabel: String,
     heightLabel: String,
 ) {
-    val corner = readout.handle.isCorner()
+    val both = readout.handle.isCorner() || readout.aspectLocked
     val text = resizeReadoutText(
         width = readout.width,
         height = readout.height,
-        showsWidth = corner ||
+        showsWidth = both ||
             readout.handle == ResizeHandle.Left ||
             readout.handle == ResizeHandle.Right,
-        showsHeight = corner ||
+        showsHeight = both ||
             readout.handle == ResizeHandle.Top ||
             readout.handle == ResizeHandle.Bottom,
         widthLabel = widthLabel,
         heightLabel = heightLabel,
     )
     if (text.isEmpty()) return
+    drawGestureReadout(
+        text = text,
+        anchorWorld = readout.anchorWorld,
+        viewport = viewport,
+        textMeasurer = textMeasurer,
+        accent = accent,
+    )
+}
+
+/** Live length and angle callout while dragging a line or arrow endpoint. */
+private fun DrawScope.drawLineReadout(
+    readout: LineReadout,
+    viewport: Viewport,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    accent: Color,
+    lengthLabel: String,
+) {
+    val text = "$lengthLabel ${formatResizeReadoutValue(readout.length)}, " +
+        "${rotationDegreesForDisplay(readout.angleDegrees)}°"
     drawGestureReadout(
         text = text,
         anchorWorld = readout.anchorWorld,
@@ -2103,10 +2922,15 @@ private fun DrawScope.drawSelectionChrome(
     rotationOffsetPx: Float,
     inverseScale: Float,
     hiddenElementIds: Set<String> = emptySet(),
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
 ) {
     val rotationOffsetWorld = rotationOffsetPx * inverseScale
 
     fun drawElementChrome(element: Element) {
+        if (element is Element.Dimension && state.selectedIds.size == 1) {
+            drawDimensionSelectionChrome(element, metrics, inverseScale, rotationOffsetWorld, dimensionFormatter)
+            return
+        }
         // LINE / ARROW get a minimal 3-dot chrome: start, end, and bend midpoint.
         if (element is Element.Shape && element.shapeType.isLineLike() &&
             element.points.size >= 2
@@ -2241,6 +3065,34 @@ private fun DrawScope.drawLineSelectionChrome(
     }
 }
 
+private fun DrawScope.drawDimensionSelectionChrome(
+    dimension: Element.Dimension,
+    metrics: SelectionChromeMetrics,
+    inverseScale: Float,
+    rotationOffsetWorld: Float,
+    formatter: DimensionLabelFormatter,
+) {
+    val g = dimension.layout(formatter, rotationOffset = rotationOffsetWorld)
+    val dotRadius = metrics.handleSizePx * 0.5f * inverseScale
+    val strokeWorld = metrics.strokeWidthPx * inverseScale
+    drawLine(
+        color = metrics.accent.copy(alpha = 0.75f),
+        start = g.defaultCaptionCenter + g.outward * (g.lineHeight * 0.5f),
+        end = g.rotationHandle,
+        strokeWidth = strokeWorld,
+        cap = StrokeCap.Round,
+    )
+    listOf(
+        g.start,
+        g.end,
+        g.heightHandle,
+        g.captionHandle,
+        g.rotationHandle,
+    ).forEach { p ->
+        drawSquareHandle(p, dotRadius, strokeWorld, metrics.accent)
+    }
+}
+
 private fun DrawScope.drawAlignmentGuides(
     guides: List<AlignmentGuide>,
     inverseScale: Float,
@@ -2270,6 +3122,30 @@ private fun DrawScope.drawAlignmentGuides(
             color = accent.copy(alpha = 0.9f),
             start = start,
             end = end,
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+            pathEffect = dash,
+        )
+    }
+}
+
+private fun DrawScope.drawDirectionGuides(
+    guides: List<io.ak1.drawbox.domain.model.DirectionalGuide>,
+    inverseScale: Float,
+    accent: Color,
+    strokeWidthPx: Float,
+) {
+    if (guides.isEmpty()) return
+    val dash = PathEffect.dashPathEffect(
+        floatArrayOf(4f * inverseScale, 4f * inverseScale),
+    )
+    val strokeWidth = strokeWidthPx * inverseScale
+    guides.forEach { guide ->
+        if ((guide.end - guide.start).getDistance() <= 0.01f) return@forEach
+        drawLine(
+            color = accent.copy(alpha = 0.9f),
+            start = guide.start,
+            end = guide.end,
             strokeWidth = strokeWidth,
             cap = StrokeCap.Round,
             pathEffect = dash,
@@ -2460,17 +3336,18 @@ internal fun DrawScope.renderElement(
     textMeasurer: androidx.compose.ui.text.TextMeasurer? = null,
     viewportScale: Float = 1f,
     hiddenElementIds: Set<String> = emptySet(),
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
 ) {
     if (element.rotation == 0f) {
         renderElementContent(
             element, pathCache, imageCache, textCache, textMeasurer, viewportScale,
-            hiddenElementIds,
+            hiddenElementIds, dimensionFormatter,
         )
     } else {
         withTransform({ rotate(element.rotation, pivot = element.bounds().center) }) {
             renderElementContent(
                 element, pathCache, imageCache, textCache, textMeasurer, viewportScale,
-                hiddenElementIds,
+                hiddenElementIds, dimensionFormatter,
             )
         }
     }
@@ -2484,6 +3361,7 @@ private fun DrawScope.renderElementContent(
     textMeasurer: androidx.compose.ui.text.TextMeasurer?,
     viewportScale: Float,
     hiddenElementIds: Set<String> = emptySet(),
+    dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
 ) {
     when (element) {
         is Element.Path -> {
@@ -2549,10 +3427,12 @@ private fun DrawScope.renderElementContent(
                             textMeasurer,
                             viewportScale,
                             hiddenElementIds,
+                            dimensionFormatter,
                         )
                     }
                 }
         }
+        is Element.Dimension -> drawDimensionElement(element, textCache, textMeasurer, dimensionFormatter)
     }
 }
 
@@ -2641,6 +3521,68 @@ private fun DrawScope.drawTextElement(
         alpha = element.opacity,
     )
     drawBorder()
+}
+
+private fun DrawScope.drawDimensionElement(
+    element: Element.Dimension,
+    textCache: TextLayoutCache?,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer?,
+    formatter: DimensionLabelFormatter,
+) {
+    val estimate = element.layout(formatter)
+    var measuredWidth = estimate.captionWidth
+    var measured: androidx.compose.ui.text.TextLayoutResult? = null
+    if (textCache != null && textMeasurer != null) {
+        val result = textCache.layoutFor(
+            id = "dimension:${element.id}",
+            text = estimate.captionText,
+            fontFamilyKey = "sans",
+            fontSize = element.fontSize,
+            alignment = TextAlignment.CENTER,
+            wrapWidth = maxOf(estimate.captionWidth, 1f),
+            measurer = textMeasurer,
+            bold = element.bold,
+        )
+        measured = result
+        if (result.lineCount > 0) {
+            measuredWidth = maxOf(
+                result.getLineRight(0) - result.getLineLeft(0),
+                element.fontSize * 0.5f,
+            )
+        }
+    }
+    val g = element.layout(formatter, measuredCaptionWidth = measuredWidth)
+    val color = element.strokeColor
+    val width = element.strokeWidth.coerceAtLeast(0.5f)
+    drawLine(color, g.visibleLineStart, g.visibleLineEnd, width, StrokeCap.Butt)
+    g.legs.forEach { drawLine(color, it.first, it.second, width, StrokeCap.Butt) }
+    g.leaderStart?.let { start ->
+        g.leaderEnd?.let { end -> drawLine(color, start, end, width, StrokeCap.Butt) }
+    }
+    fun triangle(points: List<Offset>) {
+        val path = Path().apply {
+            moveTo(points[0].x, points[0].y)
+            lineTo(points[1].x, points[1].y)
+            lineTo(points[2].x, points[2].y)
+            close()
+        }
+        drawPath(path, color)
+    }
+    triangle(g.arrowStart)
+    triangle(g.arrowEnd)
+    drawLine(color, g.underlineStart, g.underlineEnd, maxOf(1f, width), StrokeCap.Butt)
+    measured?.let { layout ->
+        withTransform({ rotate(g.captionAngleDegrees, pivot = g.captionCenter) }) {
+            drawText(
+                textLayoutResult = layout,
+                color = color,
+                topLeft = Offset(
+                    g.captionCenter.x - layout.size.width * 0.5f,
+                    g.captionCenter.y - layout.size.height * 0.5f,
+                ),
+            )
+        }
+    }
 }
 
 /**

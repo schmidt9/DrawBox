@@ -10,6 +10,8 @@ import io.ak1.drawbox.domain.model.State
 import io.ak1.drawbox.domain.model.Mode
 import io.ak1.drawbox.domain.usecase.UseCase
 import io.ak1.drawbox.domain.usecase.SvgExporter
+import io.ak1.drawbox.domain.model.DefaultDimensionLabelFormatter
+import io.ak1.drawbox.domain.model.DimensionLabelFormatter
 import io.ak1.drawbox.domain.usecase.PngExporter
 import io.ak1.drawbox.presentation.reducer.Reducer
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -596,12 +598,14 @@ class DrawBoxController(
         scale: Float = 1f,
         background: Color? = null,
         textMeasurer: TextMeasurer? = null,
+        dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
     ) {
         val png = PngExporter.exportToPng(
             elements = _state.value.visibleElements(),
             scale = scale,
             background = background,
             textMeasurer = textMeasurer,
+            dimensionFormatter = dimensionFormatter,
         )
         if (png != null) {
             _events.tryEmit(Event.PngExported(png))

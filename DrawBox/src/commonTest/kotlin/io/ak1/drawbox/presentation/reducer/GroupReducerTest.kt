@@ -52,6 +52,7 @@ class GroupReducerTest {
         is Element.Path -> copy(zIndex = index)
         is Element.Text -> copy(zIndex = index)
         is Element.Image -> copy(zIndex = index)
+        is Element.Dimension -> copy(zIndex = index)
         is Element.Group -> copy(zIndex = index)
     }
 

@@ -76,6 +76,7 @@ fun Element.withName(name: String): Element = when (this) {
     is Element.Image -> copy(name = name).touched()
     is Element.Text -> copy(name = name).touched()
     is Element.Shape -> copy(name = name).touched()
+    is Element.Dimension -> copy(name = name).touched()
     is Element.Group -> copy(name = name).touched()
 }
 
@@ -85,6 +86,7 @@ internal fun Element.copyElementLayerId(layerId: String?): Element = when (this)
     is Element.Image -> copy(layerId = layerId)
     is Element.Text -> copy(layerId = layerId)
     is Element.Shape -> copy(layerId = layerId)
+    is Element.Dimension -> copy(layerId = layerId)
     is Element.Group -> copy(layerId = layerId)
 }
 
@@ -113,6 +115,7 @@ private fun Element.clearLayerIdDeep(): Element = when (this) {
     is Element.Image -> if (layerId == null) this else copy(layerId = null)
     is Element.Text -> if (layerId == null) this else copy(layerId = null)
     is Element.Shape -> if (layerId == null) this else copy(layerId = null)
+    is Element.Dimension -> if (layerId == null) this else copy(layerId = null)
     is Element.Group -> copy(
         layerId = null,
         children = children.map { it.clearLayerIdDeep() },

@@ -42,6 +42,8 @@ sealed class Mode {
      * element.
      */
     data object POLYGON : Mode()
+    /** Dimension mode — drag from the first measured point to the second. */
+    data object DIMENSION : Mode()
     /** Selection mode - tap / drag to select, move, resize, rotate existing elements */
     data object SELECT : Mode()
     /** Pan mode - drag pans the camera; useful for navigating the infinite canvas */

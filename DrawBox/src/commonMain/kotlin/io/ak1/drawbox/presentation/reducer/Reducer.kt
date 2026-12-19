@@ -223,6 +223,24 @@ class Reducer(
         is Intent.UpdateLatestShape -> state.copy(
             elements = useCase.updateLatestShape(intent.newPoint, state.elements),
         )
+        is Intent.InsertDimension -> {
+            val dimension = Element.Dimension(
+                start = intent.start,
+                end = intent.end,
+                height = intent.height,
+                strokeColor = state.strokeColor,
+                strokeWidth = state.strokeWidth,
+            )
+            val added = useCase.addElement(dimension, state.elements)
+            val newId = added.last().id
+            state.snapshot().copy(
+                elements = added,
+                selectedIds = setOf(newId),
+                selectionOrder = listOf(newId),
+                groupPath = emptyList(),
+                mode = Mode.SELECT,
+            )
+        }
         is Intent.DiscardNewShape -> {
             if (state.elements.none { it.id == intent.id }) state
             else state.copy(

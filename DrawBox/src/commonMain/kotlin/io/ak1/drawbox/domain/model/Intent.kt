@@ -262,6 +262,18 @@ sealed class Intent {
     data class InsertNewShape(val shapeType: ShapeType, val offset: Offset) : Intent()
 
     /**
+     * Insert a finished dimension drawn by dragging from [start] to [end].
+     * The dimension line sits [height] away from that segment. One undo
+     * snapshot; the new dimension becomes the sole selection and the editor
+     * returns to SELECT so its handles are immediately usable.
+     */
+    data class InsertDimension(
+        val start: Offset,
+        val end: Offset,
+        val height: Float,
+    ) : Intent()
+
+    /**
      * Update the current shape's dimensions by providing the end point.
      *
      * This intent is dispatched continuously during drag operations in shape modes.

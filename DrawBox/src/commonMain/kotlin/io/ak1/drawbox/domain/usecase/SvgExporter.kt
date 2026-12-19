@@ -4,7 +4,10 @@ package io.ak1.drawbox.domain.usecase
 
 import androidx.compose.ui.graphics.Color
 import io.ak1.drawbox.domain.model.BuiltinFontFamilyKeys
+import io.ak1.drawbox.domain.model.DefaultDimensionLabelFormatter
+import io.ak1.drawbox.domain.model.DimensionLabelFormatter
 import io.ak1.drawbox.domain.model.Element
+import io.ak1.drawbox.domain.model.layout
 import io.ak1.drawbox.domain.model.ShapeType
 import io.ak1.drawbox.domain.model.StrokeStyle
 import io.ak1.drawbox.domain.model.TextAlignment
@@ -37,7 +40,8 @@ object SvgExporter {
     fun exportToSvg(
         elements: List<Element>,
         width: Int = 1000,
-        height: Int = 1000
+        height: Int = 1000,
+        dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
     ): String {
         val svgElements = mutableListOf<String>()
 
@@ -52,7 +56,7 @@ object SvgExporter {
 
         // Sort elements by zIndex and convert each to SVG
         elements.sortedBy { it.zIndex }.forEach { element ->
-            elementToSvg(element)?.let(svgElements::add)
+            elementToSvg(element, dimensionFormatter)?.let(svgElements::add)
         }
 
         val gradientDefs = collectGradientDefs(elements)
@@ -66,15 +70,19 @@ object SvgExporter {
         )
     }
 
-    private fun elementToSvg(element: Element): String? = when (element) {
+    private fun elementToSvg(
+        element: Element,
+        dimensionFormatter: DimensionLabelFormatter,
+    ): String? = when (element) {
         is Element.Path -> pathToSvg(element)
         is Element.Shape -> shapeToSvg(element)
         is Element.Image -> imageToSvg(element)
         is Element.Text -> textToSvg(element)
+        is Element.Dimension -> dimensionToSvg(element, dimensionFormatter)
         is Element.Group -> {
             val inner = element.children
                 .sortedBy { it.zIndex }
-                .mapNotNull { elementToSvg(it) }
+                .mapNotNull { elementToSvg(it, dimensionFormatter) }
                 .joinToString("\n")
             if (inner.isEmpty()) return null
             if (element.rotation == 0f) {
@@ -84,6 +92,31 @@ object SvgExporter {
                 """<g transform="rotate(${element.rotation}, ${center.x}, ${center.y})">$inner</g>"""
             }
         }
+    }
+
+    private fun dimensionToSvg(
+        dimension: Element.Dimension,
+        formatter: DimensionLabelFormatter,
+    ): String {
+        val g = dimension.layout(formatter)
+        val color = colorToHex(dimension.strokeColor)
+        val parts = mutableListOf<String>()
+        fun line(a: Offset, b: Offset, width: Float = dimension.strokeWidth): String =
+            """<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="$color" stroke-width="$width"/>"""
+        parts += line(g.visibleLineStart, g.visibleLineEnd)
+        g.legs.forEach { parts += line(it.first, it.second) }
+        g.leaderStart?.let { a -> g.leaderEnd?.let { b -> parts += line(a, b) } }
+        fun triangle(points: List<Offset>): String =
+            """<polygon points="${points.joinToString(" ") { "${it.x},${it.y}" }}" fill="$color"/>"""
+        parts += triangle(g.arrowStart)
+        parts += triangle(g.arrowEnd)
+        parts += line(g.underlineStart, g.underlineEnd, max(1f, dimension.strokeWidth))
+        val weight = if (dimension.bold) """ font-weight="bold"""" else ""
+        parts += """<g transform="rotate(${g.captionAngleDegrees}, ${g.captionCenter.x}, ${g.captionCenter.y})">""" +
+            """<text x="${g.captionCenter.x}" y="${g.captionCenter.y + dimension.fontSize * 0.35f}" """ +
+            """font-family="sans" font-size="${dimension.fontSize}" fill="$color" text-anchor="middle"$weight>""" +
+            escapeXml(g.captionText) + "</text></g>"
+        return parts.joinToString("\n")
     }
 
     private fun calculateBounds(elements: List<Element>): Bounds {

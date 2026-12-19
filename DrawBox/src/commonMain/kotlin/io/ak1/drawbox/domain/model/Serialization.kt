@@ -337,10 +337,16 @@ data class ElementDto(
      * older readers drop it and render only the largest contour in [points].
      */
     val contours: List<List<String>>? = null,
+    /** Signed offset from the measured segment to the dimension line. */
+    val dimensionHeight: Float? = null,
+    /** Caption offset within the dimension's local frame, encoded as `"x,y"`. */
+    val dimensionLabelOffset: String? = null,
     /** Auto-assigned display name; absent in legacy files. */
     val name: String? = null,
     /** Owning layer id; null/absent when the element is unattached. */
     val layerId: String? = null,
+    /** Persisted Shape properties "lock aspect ratio" switch. */
+    val lockAspectRatio: Boolean? = null,
 )
 
 fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (this) {
@@ -359,6 +365,7 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         modifiedAt = modifiedAt.takeIf { it != 0L },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
     )
     is Element.Image -> ElementDto(
         id = id,
@@ -379,6 +386,7 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         opacity = opacity.takeIf { it != 1f },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
     )
     is Element.Text -> ElementDto(
         id = id,
@@ -430,6 +438,7 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         borderWidth = borderWidth.takeIf { it.isFinite() && it != 1f },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
     )
     is Element.Shape -> ElementDto(
         id = id,
@@ -453,11 +462,29 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         strokeEnabled = false.takeIf { !strokeEnabled },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
         contours = if (shapeType == ShapeType.POLYGON && contours.size > 1) {
             contours.map { contour -> contour.map { it.toJsonString() } }
         } else {
             null
         },
+    )
+    is Element.Dimension -> ElementDto(
+        id = id,
+        type = "Dimension",
+        zIndex = zIndex,
+        points = listOf(start.toJsonString(), end.toJsonString()),
+        strokeColor = strokeColor.toHexString(),
+        strokeWidth = strokeWidth,
+        fontSize = fontSize,
+        bold = true.takeIf { bold },
+        dimensionHeight = height,
+        dimensionLabelOffset = labelOffset.takeIf { it != Offset.Zero }?.toJsonString(),
+        createdAt = createdAt.takeIf { it != 0L },
+        modifiedAt = modifiedAt.takeIf { it != 0L },
+        name = name.takeIf { it.isNotBlank() },
+        layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
     )
     is Element.Group -> ElementDto(
         id = id,
@@ -473,6 +500,7 @@ fun Element.toDto(imageCodec: ImageResourceCodec? = null): ElementDto = when (th
         children = children.map { it.toDto(imageCodec) },
         name = name.takeIf { it.isNotBlank() },
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio.takeIf { it },
     )
 }
 
@@ -494,6 +522,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
         modifiedAt = modifiedAt ?: createdAt ?: 0L,
         name = name ?: "",
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio ?: false,
     )
     "Image" -> Element.Image(
         id = id,
@@ -515,6 +544,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
         modifiedAt = modifiedAt ?: createdAt ?: 0L,
         name = name ?: "",
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio ?: false,
     )
     "Text" -> {
         val resolvedText = text ?: ""
@@ -584,6 +614,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
             modifiedAt = modifiedAt ?: createdAt ?: 0L,
             name = name ?: "",
             layerId = layerId,
+            lockAspectRatio = lockAspectRatio ?: false,
             bold = baseStyle.bold,
             italic = baseStyle.italic,
             runs = normalizeTextRuns(
@@ -629,7 +660,30 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
             modifiedAt = modifiedAt ?: createdAt ?: 0L,
             name = name ?: "",
             layerId = layerId,
+            lockAspectRatio = lockAspectRatio ?: false,
             contours = parsedContours,
+        )
+    }
+    "Dimension" -> {
+        val anchors = points.map { it.toOffset() }
+        val first = anchors.firstOrNull() ?: Offset.Zero
+        val second = anchors.getOrNull(1) ?: first
+        Element.Dimension(
+            id = id,
+            start = first,
+            end = second,
+            height = dimensionHeight ?: 30f,
+            labelOffset = dimensionLabelOffset?.toOffset() ?: Offset.Zero,
+            strokeColor = strokeColor.toColor(),
+            strokeWidth = strokeWidth,
+            fontSize = fontSize ?: 16f,
+            bold = bold ?: true,
+            zIndex = zIndex,
+            createdAt = createdAt ?: 0L,
+            modifiedAt = modifiedAt ?: createdAt ?: 0L,
+            name = name ?: "",
+            layerId = layerId,
+            lockAspectRatio = lockAspectRatio ?: false,
         )
     }
     "Group" -> Element.Group(
@@ -641,6 +695,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
         children = children.orEmpty().map { it.toElement(imageCodec) },
         name = name ?: "",
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio ?: false,
     )
     else -> Element.Path(
         id = id,
@@ -656,6 +711,7 @@ fun ElementDto.toElement(imageCodec: ImageResourceCodec? = null): Element = when
         modifiedAt = modifiedAt ?: createdAt ?: 0L,
         name = name ?: "",
         layerId = layerId,
+        lockAspectRatio = lockAspectRatio ?: false,
     )
 }
 
@@ -744,10 +800,13 @@ data class SerializableElement(
     val children: List<SerializableElement>? = null,
     /** Compound polygon contours; see [ElementDto.contours]. */
     val contours: List<List<String>>? = null,
+    val dimensionHeight: Float? = null,
+    val dimensionLabelOffset: String? = null,
     /** Auto-assigned display name; absent in legacy files. */
     val name: String? = null,
     /** Owning layer id; absent when the element is unattached. */
     val layerId: String? = null,
+    val lockAspectRatio: Boolean? = null,
 )
 
 /** Wire format for one page-local layer. */
@@ -825,8 +884,11 @@ private fun ElementDto.toSerializableElement(): SerializableElement = Serializab
     borderWidth = borderWidth,
     children = children?.map { it.toSerializableElement() },
     contours = contours,
+    dimensionHeight = dimensionHeight,
+    dimensionLabelOffset = dimensionLabelOffset,
     name = name,
     layerId = layerId,
+    lockAspectRatio = lockAspectRatio,
 )
 
 private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
@@ -874,8 +936,11 @@ private fun SerializableElement.toElementDto(): ElementDto = ElementDto(
     borderWidth = borderWidth,
     children = children?.map { it.toElementDto() },
     contours = contours,
+    dimensionHeight = dimensionHeight,
+    dimensionLabelOffset = dimensionLabelOffset,
     name = name,
     layerId = layerId,
+    lockAspectRatio = lockAspectRatio,
 )
 
 /** Wire run → model run; unknown alignment strings inherit the block style. */
@@ -946,6 +1011,10 @@ data class PagePayLoad(
 data class PagesPayLoad(
     val activePageId: String,
     val pages: List<PagePayLoad>,
+    /** Optional host-owned display unit for measured annotations. */
+    val measurementUnit: String? = null,
+    /** Optional host-owned canvas units per [measurementUnit]. */
+    val worldUnitsPerMeasurement: Float? = null,
 )
 
 @kotlinx.serialization.Serializable
@@ -975,6 +1044,9 @@ data class SerializablePagesDrawing(
     val version: Int,
     val activePageId: String,
     val pages: List<SerializablePage>,
+    /** Additive document-scale metadata; absent for documents saved before it. */
+    val measurementUnit: String? = null,
+    val worldUnitsPerMeasurement: Float? = null,
 )
 
 private fun PagePayLoad.toSerializablePage(
@@ -1054,6 +1126,8 @@ object PagesDrawingSerializer {
             version = FORMAT_VERSION,
             activePageId = payLoad.activePageId,
             pages = payLoad.pages.map { it.toSerializablePage(imageCodec) },
+            measurementUnit = payLoad.measurementUnit,
+            worldUnitsPerMeasurement = payLoad.worldUnitsPerMeasurement,
         )
         return json.encodeToString(SerializablePagesDrawing.serializer(), drawing)
     }
@@ -1069,6 +1143,8 @@ object PagesDrawingSerializer {
         return PagesPayLoad(
             activePageId = drawing.activePageId,
             pages = drawing.pages.map { it.toPagePayLoad(imageCodec) },
+            measurementUnit = drawing.measurementUnit,
+            worldUnitsPerMeasurement = drawing.worldUnitsPerMeasurement,
         )
     }
 

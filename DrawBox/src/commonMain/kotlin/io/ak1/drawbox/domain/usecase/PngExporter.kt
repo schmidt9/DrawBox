@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import io.ak1.drawbox.PathCache
 import io.ak1.drawbox.TextLayoutCache
+import io.ak1.drawbox.domain.model.DefaultDimensionLabelFormatter
+import io.ak1.drawbox.domain.model.DimensionLabelFormatter
 import io.ak1.drawbox.domain.model.Element
 import io.ak1.drawbox.domain.model.visualAabb
 import io.ak1.drawbox.encodeToPng
@@ -58,6 +60,7 @@ object PngExporter {
         background: Color? = null,
         maxDimension: Int = 4096,
         textMeasurer: TextMeasurer? = null,
+        dimensionFormatter: DimensionLabelFormatter = DefaultDimensionLabelFormatter,
     ): ByteArray? {
         if (elements.isEmpty()) return null
 
@@ -97,6 +100,7 @@ object PngExporter {
                     elements.sortedBy { it.zIndex }.forEach { element ->
                         renderElement(
                             element = element,
+                            dimensionFormatter = dimensionFormatter,
                             pathCache = pathCache,
                             imageCache = null,
                             textCache = textCache,

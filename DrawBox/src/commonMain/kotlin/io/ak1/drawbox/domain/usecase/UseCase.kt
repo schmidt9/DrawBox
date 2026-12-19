@@ -78,6 +78,7 @@ class UseCase {
             is Element.Shape -> named.copy(zIndex = currentElements.size)
             is Element.Image -> named.copy(zIndex = currentElements.size)
             is Element.Text -> named.copy(zIndex = currentElements.size)
+            is Element.Dimension -> named.copy(zIndex = currentElements.size)
             is Element.Group -> named.copy(zIndex = currentElements.size)
         }
         return currentElements + newElement
@@ -878,6 +879,11 @@ class UseCase {
                 createdAt = now,
                 modifiedAt = now,
             )
+            is Element.Dimension -> element.copy(
+                id = idMap.getValue(element.id),
+                createdAt = now,
+                modifiedAt = now,
+            )
             is Element.Group -> element.copy(
                 id = idMap.getValue(element.id),
                 children = element.children.map(::clone),
@@ -1071,6 +1077,7 @@ class UseCase {
         when (el) {
             is Element.Path -> el.copy(strokeColor = color).touched()
             is Element.Shape -> el.copy(strokeColor = color).touched()
+            is Element.Dimension -> el.copy(strokeColor = color).touched()
             // Images have no stroke — recolor is a no-op rather than an error,
             // so multi-selecting a mix of shapes and images still works.
             is Element.Image -> el
@@ -1096,6 +1103,7 @@ class UseCase {
             is Element.Path -> el
             is Element.Image -> el
             is Element.Text -> el.copy(backgroundColor = color).touched()
+            is Element.Dimension -> el
             is Element.Group -> el
         }
     }
@@ -1116,6 +1124,7 @@ class UseCase {
             is Element.Text -> el.copy(
                 borderColor = if (enabled) (el.borderColor ?: Color.Black) else null,
             ).touched()
+            is Element.Dimension -> el
             is Element.Group -> el
         }
     }
@@ -1138,6 +1147,7 @@ class UseCase {
             is Element.Shape -> el.copy(strokeWidth = width).touched()
             is Element.Image -> el
             is Element.Text -> el.copy(borderWidth = width).touched()
+            is Element.Dimension -> el.copy(strokeWidth = width).touched()
             is Element.Group -> el
         }
     }
@@ -1176,6 +1186,7 @@ class UseCase {
             is Element.Path -> el.copy(strokeStyle = style).touched()
             is Element.Image -> el
             is Element.Text -> el
+            is Element.Dimension -> el
             is Element.Group -> el
         }
     }
@@ -1207,6 +1218,13 @@ class UseCase {
             // point-list intent doesn't apply. Treat as a no-op so multi-
             // selecting LINE / ARROW + Text still works.
             is Element.Text -> el
+            is Element.Dimension -> {
+                if (newPoints.size >= 2) {
+                    el.copy(start = newPoints[0], end = newPoints[1]).touched()
+                } else {
+                    el
+                }
+            }
             is Element.Group -> el
         }
     }

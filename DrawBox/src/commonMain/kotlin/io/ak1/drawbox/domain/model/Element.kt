@@ -170,6 +170,12 @@ data class TextRun(
 
 sealed class Element {
     abstract val id: String
+    /**
+     * User-owned "lock aspect ratio" switch from Shape properties. Supported
+     * for shapes (except lines/arrows), text, paths, images and groups;
+     * ignored where [supportsAspectLock] is false.
+     */
+    abstract val lockAspectRatio: Boolean
     abstract val zIndex: Int
     abstract val type: String
 
@@ -281,6 +287,7 @@ sealed class Element {
         override val modifiedAt: Long = 0L,
         override val name: String = "",
         override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
     ) : Element()
 
     /**
@@ -330,6 +337,7 @@ sealed class Element {
         override val modifiedAt: Long = 0L,
         override val name: String = "",
         override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
     ) : Element() {
         // ByteArray defaults to reference equality, which would make two
         // identical-bytes copies of the same image compare unequal. Override
@@ -432,6 +440,7 @@ sealed class Element {
         override val modifiedAt: Long = 0L,
         override val name: String = "",
         override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
         /**
          * Render with the platform bold face. Optional and false by default so
          * documents written before bold existed load unchanged.
@@ -533,6 +542,7 @@ sealed class Element {
         val fillGradient: ShapeGradient? = null,
         override val name: String = "",
         override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
         /**
          * Axis-aligned bounds of a [ShapeType.CIRCLE] deformed into an oval by
          * an edge-handle resize. Null keeps the round circle derived from
@@ -557,6 +567,38 @@ sealed class Element {
     ) : Element()
 
     /**
+     * A measured distance annotation. [start] and [end] are the measured
+     * points (the feet the witness legs point at); [height] is the signed
+     * perpendicular distance from that segment to the dimension line.
+     * [labelOffset] moves the caption from its default position, in the
+     * segment's local frame (along, away from the line).
+     *
+     * Orientation is carried by the anchor segment itself; [rotation] is
+     * unused and remains zero. Transforms rewrite the geometry so handle
+     * pinning stays exact. The displayed number is not stored: it is derived
+     * from the measured length by a host-supplied formatter.
+     */
+    data class Dimension(
+        override val id: String = Uuid.random().toString(),
+        override val type: String = "Dimension",
+        val start: Offset,
+        val end: Offset,
+        val height: Float,
+        val labelOffset: Offset = Offset.Zero,
+        val strokeColor: Color = Color.Black,
+        val strokeWidth: Float = 1f,
+        val fontSize: Float = 16f,
+        val bold: Boolean = true,
+        override val zIndex: Int = 0,
+        override val rotation: Float = 0f,
+        override val createdAt: Long = 0L,
+        override val modifiedAt: Long = 0L,
+        override val name: String = "",
+        override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
+    ) : Element()
+
+    /**
      * A container of elements manipulated as one unit. Children are stored in
      * this group's local frame (before [rotation]); nesting is supported.
      * Groups have no paint of their own — only their children are rendered.
@@ -575,6 +617,7 @@ sealed class Element {
         override val modifiedAt: Long = 0L,
         override val name: String = "",
         override val layerId: String? = null,
+        override val lockAspectRatio: Boolean = false,
     ) : Element()
 }
 
@@ -597,6 +640,7 @@ fun Element.touched(now: Long = kotlin.time.Clock.System.now().toEpochMillisecon
         is Element.Shape -> copy(modifiedAt = now)
         is Element.Image -> copy(modifiedAt = now)
         is Element.Text -> copy(modifiedAt = now)
+        is Element.Dimension -> copy(modifiedAt = now)
         is Element.Group -> copy(modifiedAt = now)
     }
 
